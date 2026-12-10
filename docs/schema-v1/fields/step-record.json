@@ -1,0 +1,10 @@
+{ "_object": "r_i",
+  "_status": "DRAFT-2 (2026-10-09): the keys as this implementation writes them; the symbols of the former _spec_requires list spelled",
+  "_keys": ["index", "script", "language", "completed (boolean; the per-language success test: exit 0 for R and Python, no r(<n>); trailer in the log for Stata)",
+    "exit (integer)", "start", "end (unix seconds)", "duration_ms",
+    "pre_state_root (R_Mi)", "written_files [[path, [before, after]]] (before: the hash in the pre-state, or null)",
+    "capture_file_hash", "transcript_hash (H_Li)",
+    "processes [[pid, ppid, exe, H_exe, cmdline, first_seen, last_seen]] (descendants of the step process only; labeled observed, not complete)",
+    "sampler (a name: psutil on a machine, docker-top inside a container image)", "delta_ms"],
+  "_impl_keys_0_9_0": ["index","script","language","exit_code","duration_s",
+    "pre_manifest_root","files_written","stdout_sha256"] }

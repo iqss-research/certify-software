@@ -1,0 +1,17 @@
+# Environments and caches
+.venv*/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.DS_Store
+
+# An installation's live state and secrets never enter the repository
+config.local.json
+*.admin-token
+state/
+runs/
+certs/

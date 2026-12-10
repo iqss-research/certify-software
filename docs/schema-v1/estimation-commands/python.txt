@@ -1,0 +1,7 @@
+statsmodels.api.OLS
+statsmodels.formula.api.ols
+linearmodels.PanelOLS
+sklearn.linear_model.LinearRegression
+statsmodels.discrete.discrete_model.Logit
+statsmodels.genmod.generalized_linear_model.GLM
+statsmodels.base.model.Results.get_margeff

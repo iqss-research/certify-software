@@ -1,0 +1,245 @@
+{
+  "_status": "DRAFT technical schema, not normative until designation; 2026-12-08: C_size_bytes, C_files and C_blob_bytes removed, the ceilings being the archive's (ceilings_note); unpack_ceiling_bytes added; re-synced 2026-09-10 to continuous seed-sensitivity policy; 2026-10-09: this implementation's constants added and three notes extended; the paper's supplement remains authoritative before publication; 2026-10-13: the verifiable seed (vrf_suite, seed_rule), C_files, the packed-folder list, the spot-check block after the papers of 9 and 12 October",
+  "ceilings_note": "C_size_bytes, C_files and C_blob_bytes were removed on 2026-12-08: the three ceilings (the closed copy's size and entries, the largest written file kept in full) are the archive's own, not the protocol's (the supplement's revision of 8 December 2026; the Science supplement S3.1): each archive publishes them in its health answer (ceilings: {size_bytes, entries, blob_bytes}), writes the values applied to a deposit into the receipt (fields/receipt.json ceilings), preflight reads the published values, the archive refuses at the door, and finding 1 part 1.9 holds P* to the receipt's values; a receipt from before the field is held to the former values (1000000000, 100000, 200000000). DRAFT spellings by this implementation",
+  "unpack_ceiling_bytes": {
+    "_status": "DRAFT-1 (2026-12-08)",
+    "value": 200000000,
+    "note": "normalization.md: a zip or office container whose entries would unpack beyond this many bytes is normalized as written; a guard inside a rule that affects what a check computes, so a fixed value of the protocol; until 2026-12-08 it shared the number of C_blob, which is now the archive's own"
+  },
+  "attestation_deadline_seconds": 43200,
+  "build_recognition_overlap_days": 90,
+  "anchoring_interval_seconds": 3600,
+  "process_sample_ms": 50,
+  "seed_prefix_Lambda": "certified-runtime-seed-v1|",
+  "seed_rule": {
+    "_status": "DRAFT-6 (2026-12-04): the one-way chain's link enters the seed (the paper's supplement S7.2 as revised on 4 December 2026; spellings by this implementation until the schema names them); DRAFT-5 (2026-10-13): the nonce from the verifiable random function; the reduction unchanged",
+    "nonce": "(nu, phi) = VRF(k_seed,priv, enc(gamma)); gamma per fields/gamma.json; before 2026-10-12: nu = HMAC-SHA256(k_arch, enc(gamma)), 32 bytes, unverifiable",
+    "seed": "s = 1 + (BE64(H(Lambda || nu || chi_l)[0..7]) mod (seed_max)); Lambda as ASCII, nu as the 64 raw bytes of the function's output, chi_l as the 32 raw bytes of the receipt's chain_link (seed_chain); seed_max = 2^31-1. Every version-1 receipt carries its link (2026-12-08: no key from before). The earlier implementation's receipts (September 2026, read under their own profile) had no link and nu of 32 bytes: s = 1 + (BE64(H(Lambda || nu)[0..7]) mod (seed_max))",
+    "note": "a reader verifies phi under the public seed key the key log lists for the receipt's key id (the key validated as RFC 9381 provides), obtains nu, checks the chain link against the anchor the same entry names (seed_chain), and recomputes s; a seed merely reported is not accepted (finding 6)"
+  },
+  "seed_chain": {
+    "_status": "DRAFT (2026-12-04): the one-way chain beside the seed key, the paper's supplement S7.2 'Second, the link' (Lamport 1981); spellings seed_chain_anchor, chain_index, chain_link by this implementation until the schema names them",
+    "domain": "certified-seed-chain-v1|",
+    "length": 1048576,
+    "rule": "with each seed key the signing service draws a random 32-byte chi_L, L = 2^20, and computes chi_(l-1) = H(domain || chi_l) for l = L..1; chi_0 is the anchor, carried by the key-log entry beside seed_public_key (fields/keylog-entry.json seed_chain_anchor), signed by the root and timestamped by the ledger before any receipt uses the chain; the l-th receipt issued under the key carries chain_index = l and chain_link = chi_l (fields/receipt.json), each link once, in order; a key whose chain is used up is rotated",
+    "check": "finding 6, part 6.1b: hash chain_link forward chain_index times under the domain and require the anchor the key log names, at most about a second; every key's entry names an anchor and every receipt carries its link (2026-12-08); a receipt without one, or an entry without an anchor, is refused at read; a key's chain, like its halves, is fixed for its life"
+  },
+  "pulse_source": {
+    "service": "Bitcoin",
+    "record": [
+      "source",
+      "height",
+      "block_hash"
+    ],
+    "min_confirmations": 6,
+    "note": "the public random value beta (named the freshness pulse until 2026-10-12; the key freshness_pulse keeps its spelling), read by the archive at deposit: the newest block six confirmations deep (the block itself and five after it); a date floor, not a randomness source"
+  },
+  "C_time_seconds": 86400,
+  "time_allowance_seconds": 7200,
+  "merkle_scheme_trace": "certified-merkle-v1|",
+  "merkle_scheme_manifest": "certified-manifest-v1|",
+  "merkle_scheme_ledger": "certified-ledger-v1|",
+  "step_seed_prefix": {
+    "_status": "DRAFT-1 (2026-09-06)",
+    "value": "certified-step-v1|",
+    "note": "domain string for the per-step seed s_i = derive over (s, i); see hashing.md; the banner names s_i"
+  },
+  "reseed_prefix": {
+    "_status": "DRAFT-1",
+    "value": "certified-reseed-v1|",
+    "note": "domain string for the author-reseed re-mapping derive(s,k), base the run seed s; see hashing.md"
+  },
+  "domain_string_rule": "every domain string ends in one vertical bar and contains no other; so no string is a byte-prefix of another",
+  "seed_min": 1,
+  "seed_max": 2147483647,
+  "T1_relative_tolerance": {
+    "numerator": 1,
+    "denominator": 1000000000,
+    "note": "1e-9, spelled as the integer pair the paper prescribes for ratios"
+  },
+  "T1_reported_sig_figs": 4,
+  "T2_verdict": "none: at T2 the check reports the fresh gap (largest relative difference over the file's paired numbers) beside the two disclosed values and returns no pass or fail (paper sm:cruns, 2026-09-07)",
+  "continuous_sensitivity_rule": "schema continuous-seed-sensitivity-v1; descriptive two-seed contrast, not Monte Carlo error and not a refusal threshold. Baseline = first closure run under s0; comparison = certified run under s. Pair unique captured command identities by step, script, source line or recorded call, command, dependent variable, and coefficient-name set. Rows contain baseline, comparison, absolute_movement, movement_in_baseline_se when baseline_se is positive finite, baseline_se, comparison_se, and standard_error_absolute_movement. Summary contains state, reason, scope, baseline_seed, comparison_seed, baseline_records, comparison_records, paired_coefficients, standardized_coefficients, ambiguous_records, unpaired_records, invalid_coefficients, max_movement_in_baseline_se, and rows. Missing baseline, same-seed comparisons, unpaired identities, ambiguous repeated identities, invalid/nonfinite numbers, unavailable SE scales, and overflow/underflow are unevaluated or partial coverage, never measured zero movement. No binary switch-count trigger and no 1.96 journal-return trigger (2026-09-10)",
+  "continuous_sensitivity_schema": "continuous-seed-sensitivity-v1",
+  "T1_reported_rule": "|a-b| <= 0.5 * 10^(e-3), 10^e <= max(|a|,|b|) < 10^(e+1): half a unit in the fourth significant place (2026-09-07; replaces rounding, so T1 nests inside T1-reported)",
+  "SOURCE_DATE_EPOCH": 1717200000,
+  "PYTHONDONTWRITEBYTECODE": "1",
+  "R_launch_flags": "--no-save --no-restore --no-init-file (2026-09-07: no .RData/.Rhistory in o)",
+  "dependency_root": ".certified/deps/ (fetched files land at the declared path under this root; 2026-09-07 second revision)",
+  "runtime_cache_paths": ["__pycache__/", ".Rhistory", ".RData", "*.pyc", ".DS_Store", "Thumbs.db", ".Rproj.user/", ".ipynb_checkpoints/"],
+  "runtime_cache_rule": "ignored only when the RE-RUN writes them; a recorded manifest or write-set naming one fails finding 2, and a read of one by author code is an undeclared reference; closing deletes any listed path from the closed copy before hashing, so none is in P* (2026-09-07). DRAFT 2026-10-19 (this implementation): the desktop's and the editors' state files join the list, .DS_Store and Thumbs.db (a file of that name at any depth), .Rproj.user/ and .ipynb_checkpoints/ (a folder of that name anywhere), written behind the author's back and no part of the analysis; a certificate issued before carries them in P* and still verifies, since the check recomputes from the deposit",
+  "hooked_interpreters": ["R", "Rscript", "Rterm", "python", "python3", "stata", "stata-mp", "stata-se"],
+  "hook_dropping_flags": "R: --vanilla --no-init-file; Python: -I -S -E; any launch with a cleared environment: refusal viii at closure",
+  "unhooked_process_mark": "third exception mark (REVISED 2026-09-07): every observed process is recorded with its executable path and hash; exempt are a hooked interpreter WITH a hook record naming the step's s_i, a text file the audit read, an executable whose hash matches an artifacts-manifest entry with a registry digest, and a file under a runtime root in kappa; every other observed executable yields the mark; rho lists each observed executable with its manifest status (finding 5 recomputes it); a process forked from a hooked process without a new startup, recognizable by the same executable and command line as its parent (each as last observed, since a launcher may replace its program), is hooked, inheriting the parent's seated seed and masks; a launched interpreter, whose command line differs, needs its own record (2026-10-09). DRAFT 2026-10-19 (this implementation, Windows): a launcher that started the interpreter as a child rather than replacing itself, recognizable as the child's parent with the same arguments after the program (a virtual environment's python.exe starting the base interpreter) or as Rscript.exe with Rterm.exe as its child, ran no code of its own and is hooked through that child's record; Rterm, Windows's R session, joins hooked_interpreters",
+  "hook_record": "the run-specific startup hook (s, scratch root, record path baked in; it does not read CERTIFIED_SEED) appends one record per process [pid, parent pid, seated seed] to the file hook-records.jsonl outside the tree (one JSON array per line, in order of appearance; R writes 0 for the parent pid), kept in the evidence set under evidence/hook-records.jsonl and bound by rho's hook_records_hash (2026-10-09); family 1 marks (not discloses) any executed-code reference to CERTIFIED_SEED, CERTIFIED_STEP, R_PROFILE_USER, R_ENVIRON_USER, PYTHONPATH, PYTHONNOUSERSITE, S_ADO (2026-09-07)",
+  "user_startup_skip_flags": {"python": "-s (and PYTHONNOUSERSITE=1)", "R": "--no-environ with R_ENVIRON_USER and R_LIBS_USER empty", "stata": "S_ADO with PERSONAL and PLUS pointing at empty directories", "note": "applied to every target and, through the hook-carried environment, every child (2026-09-07)"},
+  "date_in_path_formats": "closure names any written path containing the current date or time in ISO or the schema's per-language default spellings (2026-09-07)",
+  "dependency_declaration_path": ".certified/deps.txt (inside P*, group u; one entry per line: path-under-dependency-root SP locator SP hex64; the author's code reads the file at that path, never at the locator; 2026-09-07 second revision)",
+  "timezone": "UTC",
+  "locale": "C",
+  "pack_mode": "644",
+  "capsule_path": "environment.json",
+  "salt_file_path": {
+    "_status": "DRAFT-1",
+    "value": "certified_salt.bin",
+    "note": "restricted deposits only; 32 random bytes; a file of group u; per-file salt = HMAC-SHA256(R, path)"
+  },
+  "capture_file_path": {
+    "_status": "DRAFT-1",
+    "value": ".certified/step-<i>.q",
+    "note": "per-step capture file inside the scratch copy; hashed as a written file; on the audit's write-pattern family"
+  },
+  "fetched_dependency_root": {
+    "_status": "DRAFT-1",
+    "value": ".certified/deps/",
+    "note": "where the fetch layer places declared DATA dependencies inside the scratch copy; libraries are vendored, not fetched, in version 1"
+  },
+  "library_root": {
+    "_status": "DRAFT-1 (2026-09-03)",
+    "value": ".certified/lib/",
+    "note": "vendored add-ons live here; files under it are group u whatever their extension, never targets, exempt from read patterns; the language search path points only here (or at the deposited image's library root)"
+  },
+  "target_order_path": {
+    "_status": "DRAFT-1 (2026-09-03)",
+    "value": ".certified/targets.txt",
+    "note": "closing always writes the target list in execution order; finding 2 checks T against it"
+  },
+  "container_image": {
+    "_status": "DRAFT-2 (2026-10-09)",
+    "note": "stored beside P* under the image id kappa records (sha256:<hex>, the configuration's hash or the OCI manifest or index digest, whichever the author's runtime reports), outside the archive's size ceiling; the deposit declares the id and the archive checks that the exported image archive carries it (manifest.json names the configuration; index.json lists the manifest digests whose blobs travel inside); a deposit or a seal naming an image the archive does not hold is refused (vi); served to readers who re-execute once a deposit that is not restricted names it; required wherever licensing allows; where a licence forbids depositing the image, the run closes without one and kappa's exact versions are the list of what to install (sm:container), so version 1 has no held-image declaration (2026-10-09)"
+  },
+  "step_cap": {"factor": 3, "floor_ms": 3600000, "note": "timeout_default made exact: three times the longer closure run, never under an hour (2026-10-09)"},
+  "held_locator_prefix": "held:",
+  "author_custodian": "author",
+  "held_salt_hash_path": ".certified/held-salt.sha256",
+  "public_estimates_file": "estimates.json",
+  "public_estimates_salt_file": "estimates.salt",
+  "custody_file": "custody.json",
+  "container_image_file": "container-image.json",
+  "hook_records_file": "hook-records.jsonl",
+  "loaded_record": "the capture code's record of what a run loaded (capture/loading-line.md duty 10, this implementation 2026-10-19, DRAFT): one JSON array [language, name, version, path, priority] per add-on library a process had loaded when it ended, appended to the file CERTIFIED_LOADED names, outside the tree (loaded-libraries.jsonl beside the hook records); not deposited; the author's program refuses a library loaded from outside the deposited files as refusal (i) observed at run time; family 1 marks an executed-code reference to CERTIFIED_LOADED as a setting_read",
+  "loaded_records_file": "loaded-libraries.jsonl",
+  "seed_sensitivity_file": "seed-sensitivity.json",
+  "transcript_path_pattern": "transcripts/step-<i>.txt",
+  "redacted_value_prefix": "redacted:",
+  "reseed_line": "CERTIFIED_RESEED k=<k> seed=<s'>, framed like the banner",
+  "nested_banner_framing": "<<certified-nested>>...<</certified-nested>>",
+  "nested_depth_env_var": "CERTIFIED_DEPTH",
+  "capture_code_files": ["certified_capture.R", "certified_capture.do", "certified_capture.py", "certified_seed.py"],
+  "registry_digest_spelling": "sha256:<hex>: the published SHA-256 of the distribution file (wheel or CRAN binary) that holds the vendored file byte for byte at the same path (2026-10-09)",
+  "identity_assurance": ["shared", "account", "orcid"],
+  "ledger_kinds": ["D", "W", "K", "P"],
+  "T1_reported_tolerance_units": [1, 2],
+  "step_index_env_var": "CERTIFIED_STEP (decimal string of the step index i; with CERTIFIED_SEED = s the loading line derives s_i and re-maps reseeds from s; 2026-09-07)",
+  "seed_env_var": {
+    "_status": "DRAFT-1",
+    "value": "CERTIFIED_SEED"
+  },
+  "seed_banner": {
+    "_status": "DRAFT-1",
+    "format": "certified-seed-v1 <s>",
+    "framing": "<<certified>>...<</certified>>",
+    "rule": "exactly one framed banner line per target transcript, carrying the step's seed s_i (derived from the s finding 6 recomputes from D's nu; hashing.md); nested banners printed by processes a step launches are framed as nested and not counted; a runtime's own log header may precede it"
+  },
+  "snapshot_cadence": {
+    "note": "archive duty, at least daily; every leaf, every signed head with its OTS proof, and the key log (ledger-snapshot.json)"
+  },
+  "timeout_default": {
+    "note": "3 x the longer closure-run duration, floor 3600 s; author may override; written into rho"
+  },
+  "q_number_format": "c99-hexfloat",
+  "threading_vars": [
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "BLIS_NUM_THREADS"
+  ],
+  "dispatch_vars": {
+    "_status": "DRAFT-1",
+    "MKL_CBWR": "COMPATIBLE",
+    "OPENBLAS_CORETYPE": "<recorded in kappa; frozen value to decide>"
+  },
+  "frozen_settings": {
+    "PYTHONHASHSEED": "<the step's seed s_i: derived from s0 for closure runs, from s for the certified run and re-execution (2026-09-07)>"
+  },
+  "stata_loading_state": {
+    "_status": "DRAFT-1",
+    "set_processors": "1 (only when c(MP)==1)",
+    "set_sortseed": "<s_i>",
+    "certified_seed": "ado command certified_seed k -> seats derive(s,k) exactly as the R/Python masks do (DRAFT-1 2026-09-03; base s, 2026-09-07)"
+  },
+  "code_extensions": {
+    "_status": "STARTER",
+    "note": "matched as bytes; case matters; an unlisted case variant falls to group u",
+    "list": [
+      ".do",
+      ".R",
+      ".r",
+      ".py"
+    ]
+  },
+  "kind_map": {
+    "_status": "STARTER",
+    "figure": [
+      ".pdf",
+      ".png",
+      ".eps",
+      ".svg",
+      ".gph"
+    ],
+    "table": [
+      ".tex",
+      ".rtf",
+      ".doc",
+      ".docx",
+      ".xlsx"
+    ],
+    "log": [
+      ".log",
+      ".txt"
+    ],
+    "data": [
+      ".csv",
+      ".dta",
+      ".tab",
+      ".parquet",
+      ".feather",
+      ".json",
+      ".pkl"
+    ]
+  },
+  "regex_dialect": {
+    "_status": "DRAFT-1",
+    "value": "RE2-compatible subset",
+    "note": "audit patterns must match identically across engines"
+  },
+  "vrf_suite": "ECVRF-EDWARDS25519-SHA512-TAI (RFC 9381): nu = the 64-byte output, phi = the 80-byte proof, both lowercase hex in JSON; the seed key is an Ed25519 key pair the signing service makes and rotates with the signing key, its public half in the key-log entry (2026-10-13, paper S3.1, S7.2, S8 of 12 October)",
+  "packed_folder_list_path": {
+    "_status": "DRAFT-1 (2026-10-13; paper S2.1 of 9 October)",
+    "value": ".certified/packed.txt",
+    "note": "the packed-folder list: one folder per line, its path with the trailing slash; closing writes it from the author's confirmed choice; a listed folder is one entry everywhere files are listed with hashes, spelled path + '/' with H(pack(U)), U packed as a tree of its own with paths from U; it belongs whole to d when the audit finds a read of it or under it, else to u; rules: a folder of P*, not the library or dependency root nor under or containing them, no code file, no schema-named file, no other listed folder; the archive's entry ceiling counts each packed folder once; the run may not write under one (refusal ix; finding 2); finding 1 recomputes the rules and holds P* to the ceilings the receipt names (2026-12-08); re-execution rebuilds the folder from P*"
+  },
+  "spot_check": {
+    "_status": "DRAFT-1 (2026-10-13; paper S3.2 of 12 October)",
+    "domain_string": "certified-spot-v1|",
+    "sample_size": 100,
+    "sample_rule": "the t-th draw (from 0) takes BE64(H(Lambda_spot || BE64(s) || BE64(t))[0..7]) mod (the items not yet drawn), over the items in listing order; 100 of them, or all when fewer",
+    "item_declaration_path": ".certified/item-computations.json",
+    "item_declaration": "a JSON list of {saved_file, item_field, seed, script}: the saved file of P* (CSV with a header line, or JSON lines), the field naming each item, the seed the results were computed under, the script of P* that recomputes listed items (audited, never a target); the script runs under the frozen settings and CERTIFIED_SEED = the declared seed, reads the sampled identifiers from CERTIFIED_ITEMS (a JSON array) and writes one JSON object per item, in order, to the path in CERTIFIED_ITEMS_OUT; each result is compared with the saved row field by field, numbers at T1-reported and everything else as text; any difference stops certification; the closure runs check the same way",
+    "service_recording_path": ".certified/service-recording.jsonl",
+    "service_recording": "one JSON object per recorded call: method, url, request_headers (credentials removed: authorization, x-api-key, api-key, cookie, proxy-authorization, x-auth-token, set-cookie), request_body (base64), status, response_headers (the same names removed, and content-encoding, content-length and transfer-encoding, which describe the wire, not the body stored), response_body (base64, the decoded body), service (the model, model_version, version, system_fingerprint a JSON response reports, or null); recorded before closing (certify record: CERTIFIED_RECORD=1, the file named by CERTIFIED_RECORDING) through the listed web libraries, in Python requests (HTTPAdapter.send), httpx (HTTPTransport.handle_request and its async twin) and urllib.request (OpenerDirector.open), in R httr2 (req_perform), httr (request_perform) and curl (curl_fetch_memory); replayed in the closure runs, the certified run and re-execution, matched by method, url and body, repeated requests in recorded order; an unrecorded request fails the step; a body the library cannot show as bytes (a streamed body, a multipart form, R's curl handle) is matched as empty, so by method and url; a tree without a recording leaves the libraries untouched",
+    "blob_names": {
+      "items": "spot/items-<i>.jsonl",
+      "services": "spot/services-<i>.jsonl",
+      "note": "the recomputed results of item computation i (one JSON object per sampled item, in sample order) and the fresh responses of service recording i (one JSON object per sampled request: index, answered, status, body_b64, or index, answered false, error), stored in the evidence set under file_digest(<name>, bytes, salt) like a written file (hashing.md); the certificate's results_hash and responses_hash name them"
+    },
+    "web_libraries": {
+      "python": ["requests", "httpx", "urllib.request"],
+      "R": ["httr", "httr2", "curl"]
+    },
+    "response_normalization": "a JSON body with the keys id, created, created_at, request_id, x-request-id, system_fingerprint, usage and date dropped at every depth, floats spelled as hex-floats, encoded canonically; any other body as its bytes",
+    "record_in_rho": "spot_check: null, or {items: [{saved_file, script, item_field, count, sampled: [identifiers], equal, results_hash}], services: [{recording, count, sampled: [indices], equal, unanswered, skipped, responses_hash}]}; the recomputed results and the fresh responses are blobs of the evidence set (JSON lines) under results_hash and responses_hash; finding 2 recomputes each sample from s and the counts from the blobs"
+  }
+}

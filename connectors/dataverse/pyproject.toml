@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "certify_dv"
+version = "0.2.0"
+description = "The Dataverse connector for replication certification (King, Xu and Yang, 2026): the archive service inside one process with the Dataverse work around it, the publish gate and the publication line."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Academic and Non-Commercial Research Use Software License and Terms of Use (President and Fellows of Harvard College); the text is in LICENSE.txt" }
+dependencies = [
+    "rulebook",
+    "archive_service",
+    "author_program",
+    "certify_shared",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.1.1"]
+https = ["truststore"]
+
+[project.scripts]
+certify-dv = "certify_dv.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["certify_dv*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

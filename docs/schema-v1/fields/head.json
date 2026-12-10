@@ -1,0 +1,64 @@
+{
+  "_object": "head -- the archive signs enc(head) over exactly these keys, hourly, and submits H(enc(head)) to OpenTimestamps",
+  "_status": "DRAFT (2026-09-04; the key id collapsed 2026-10-09): the spellings this implementation signs",
+  "_order_note": "enc sorts object keys, so order here is documentary; the bytes are fixed by enc",
+  "statement_type": {
+    "type": "string",
+    "value": "head"
+  },
+  "size": {
+    "type": "integer",
+    "note": "leaf count n"
+  },
+  "root": {
+    "type": "hex64",
+    "note": "H('certified-ledger-v1|' || digits(n) || t) -- hashing.md's wrap; the value a reader pins"
+  },
+  "tree_hash": {
+    "type": "hex64 or null",
+    "note": "t itself (RFC 9162 MTH, the same as RFC 6962's), null when size = 0. ADDED beyond the 09-03 field list: consistency proofs are stated over t (RFC 6962 sec 2.1.2), and t cannot be recovered from root (root is a hash of t), so a reader checking that this head is a prefix of a later one needs t in both heads. root alone suffices for inclusion; consistency needs tree_hash."
+  },
+  "time": {
+    "type": "integer unix seconds"
+  },
+  "archive_identity": {
+    "type": "object",
+    "keys": [
+      "name",
+      "key_id"
+    ],
+    "note": "collapsed (2026-10-09): key_id = H(k_pub), the same pair every signed object carries"
+  },
+  "protocol_context": {
+    "type": "object",
+    "note": "the same protocol_context every signed object carries: {version, schema, key_id} as receipt.json spells it (2026-10-09)"
+  },
+  "cosignatures": {
+    "type": "array",
+    "value_today": [],
+    "note": "slot for cosignatures by independent parties; empty costs nothing; version 1 verifies none, and finding 10's report lists any present as not checked without changing its state (sm:anchor)"
+  },
+  "_signed_document": {
+    "head": "<the object above>",
+    "head_sha256": "H(enc(head))",
+    "signatures": "{ed25519, mldsa87}: the Ed25519 and the ML-DSA-87 signature over enc(head), hex (DRAFT spelling, 2026-12-04, signatures.md); a head in the spelling {statement, signature} is from before version 1 and is refused at read (2026-12-08)",
+    "ots_proof_b64": "present once the calendar has attested; the .ots bytes base64"
+  },
+  "_served_at": [
+    "GET /ledger/heads (newest)",
+    "GET /ledger/heads/<size>",
+    "GET /ledger/heads/sign (sign + stamp now)"
+  ],
+  "_stored_at": "state/ledger_heads/<size>.json, <size>.head (enc bytes), <size>.head.ots",
+  "_example_size_2": {
+    "statement_type": "head",
+    "size": 2,
+    "root": "e4fb63e39cf412fb9145f4ce5be16af7c8b274b9de78a20471bce6c0b6a28ddb",
+    "tree_hash": "ac5b6bba54e70f48ca97354e8b460cbc5b92eb3f8b44962a4947737d3797be58",
+    "time": 1788485497,
+    "cosignatures": [],
+    "archive_identity": "…",
+    "protocol_context": "…"
+  },
+  "_note": "two signed heads of equal size with different roots convict from the two documents alone; consistency proofs relate heads of different sizes"
+}

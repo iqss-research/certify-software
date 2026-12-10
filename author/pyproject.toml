@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "author_program"
+version = "0.2.0"
+description = "The author's program for replication certification (King, Xu and Yang, 2026): closing a replication dataset, the two closure runs and the tier, packing and deposit, the certified run under the archive's seed, the certificate."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Academic and Non-Commercial Research Use Software License and Terms of Use (President and Fellows of Harvard College); the text is in LICENSE.txt" }
+dependencies = [
+    "rulebook",
+    "psutil==7.2.2",
+    "truststore==0.10.4",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.1.1", "archive_service"]
+
+[project.scripts]
+certify = "author_program.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["author_program*"]
+
+[tool.setuptools.package-data]
+author_program = ["capture/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

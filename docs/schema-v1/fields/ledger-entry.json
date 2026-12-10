@@ -1,0 +1,44 @@
+{
+  "_object": "E_i (enc as a 4-array in this order); a leaf of the RFC 9162 tree (RFC 6962's, unchanged): H(0x00 || enc(E_i))",
+  "_status": "DRAFT (2026-09-04; P added 2026-09-07, K 2026-10-09)",
+  "_order": [
+    "i",
+    "kind(D|W|K|P)",
+    "H_enc_doc",
+    "t_i"
+  ],
+  "i": {
+    "type": "integer",
+    "note": "position, 0-based; equals the ledger_position the signed D or W names"
+  },
+  "kind": {
+    "type": "string",
+    "values_today": [
+      "D",
+      "W"
+    ],
+    "note": "K since 2026-10-09; P (publication of a version carrying a certification field; document = the field contents as at publication, state excluded, statement_type publication, signed) added 2026-09-07 so the sealed-never-published count is recountable; D and W name their ledger_position, K and P do not"
+  },
+  "H_enc_doc": {
+    "type": "hex64",
+    "note": "H(enc(doc)); for every kind doc is the statement together with its signatures ({statement, signatures}, signatures.md; the spelling {statement, signature} is from before version 1 and is refused, 2026-12-08), so the anchored head dates the signatures (2026-09-06); the document is stored content-addressed at GET /ledger/doc/<H_enc_doc> and never inline"
+  },
+  "t_i": {
+    "type": "integer unix seconds",
+    "note": "the archive's clock at append; information only, no finding reads it"
+  },
+  "_example": [
+    1,
+    "D",
+    "bcab3fd6f24d97129ffc13a9c24cf3d09c22a0d2e79cbe7fc52e10f9c8126759",
+    1788485497
+  ],
+  "_example_enc": "[1,\"D\",\"bcab3fd6f24d97129ffc13a9c24cf3d09c22a0d2e79cbe7fc52e10f9c8126759\",1788485497]",
+  "_tree": "RFC 9162 exactly (RFC 6962's, which it replaced without changing the tree or its proofs): split at the largest power of two below n (= pair left to right and promote the leftover; the two wordings are one tree). Interior H(0x01||a||b). Root wrap per hashing.md: H('certified-ledger-v1|'||digits(n)||t); empty log H('certified-ledger-v1|0').",
+  "_proofs": {
+    "inclusion": "GET /ledger/proof/<i>[?size=n] -> {entry, position, tree_size, path[hex64…], root}; RFC 9162 sec 2.1.1",
+    "consistency": "GET /ledger/consistency?from=m&to=n -> {from_size, to_size, from_tree_hash, to_tree_hash, proof[hex64…]}; RFC 9162 sec 2.1.2, stated over tree hashes"
+  },
+  "_append_lock": "position chosen, document stored by hash, line appended under one lock hold; the document must name that position in ledger_position or the append is refused",
+  "_note": "documents are stored content-addressed by H_enc_doc; the outer wrap of hashing.md applies to the root"
+}

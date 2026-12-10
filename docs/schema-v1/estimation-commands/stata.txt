@@ -1,0 +1,17 @@
+regress
+logit
+probit
+ivregress
+xtreg
+areg
+reghdfe
+poisson
+nbreg
+mixed
+margins
+lincom
+nlcom
+test
+testnl
+predict
+boottest

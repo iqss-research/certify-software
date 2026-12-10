@@ -1,0 +1,5 @@
+{ "_object": "one Q record (one estimation)",
+  "_status": "STARTER; sequence form = enc(obj)+\"\\n\" each, in run order, read from the per-step capture files; empty Q = empty bytes",
+  "_spec_fields": ["step","position","script","line","command","dependent_variable (string: e(depvar) in Stata, the model frame response in R, endog_names in statsmodels)","coefficients (hexfloat strings, named)","standard_errors (hexfloat strings, named; absent names are unavailable SE scales)","sample_size (integer, where captured)","author_emitted (boolean, full-spec target)"],
+  "number_format": "one canonical hex-float spelling, Python float.hex() form: sign, 0x1., thirteen hex digits, p, signed decimal exponent (e.g. 0x1.0000000000000p+0 for 1); the capture code converts R sprintf('%a') and Stata %21x output into it; non-finite values spelled inf, -inf, nan (2026-09-06)",
+  "_impl_evidence": "regout_capture.log + results{file,sha256,n_regression_records,derived_from}" }

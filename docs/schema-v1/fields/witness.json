@@ -1,0 +1,3 @@
+{ "_object": "W -- the archive signs enc(W) over exactly these keys", "_status": "DRAFT-4 (2026-12-04: signed as {statement, signatures}, signatures.md; 2026-09-03: nothing rho holds is restated)",
+  "_spec_fields": ["statement_type=witness","H_enc_rho","archive_identity","protocol_context(v,h_schema,key_id)","ledger_position","submitter (the account that submitted rho; 2026-09-07)","signature_time"],
+  "_note": "one W per D; a second rho citing an already-witnessed D is refused; W binds everything in rho (D included) through H(enc(rho)); W's own time is dated by the ledger head that covers its line" }

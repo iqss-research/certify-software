@@ -1,0 +1,42 @@
+# The dependency audit's patterns, exported verbatim from this implementation (core/rulebook/audit.py)
+# on 2026-10-09. Python's re dialect, kept to the RE2-compatible subset (constants.json regex_dialect).
+# Each line: family TAB language TAB flags TAB form (invoke: path/module; reseeds: masked/unmasked) TAB pattern source.
+
+1-read	R	none	-	\b(?:read\.[A-Za-z_.]+|readRDS|readLines|readr::read_[a-z_]+|read_[a-z_]+|fromJSON|load|scan)\s*\(\s*(?:file\s*=\s*)?["'](?P<path>[^"'\r\n]+)["']
+1-read	python	none	-	\bopen\s*\(\s*["'](?P<path>[^"'\r\n]+)["']\s*(?:,\s*(?:mode\s*=\s*)?["'](?P<mode>[a-zA-Z+]*)["'])?
+1-read	python	none	-	\b(?:pd\.read_[a-z_]+|pandas\.read_[a-z_]+|read_[a-z_]+|np\.load(?:txt)?|numpy\.load(?:txt)?|json\.load|pickle\.load)\s*\(\s*["'](?P<path>[^"'\r\n]+)["']
+1-read	stata	MULTILINE	-	^\s*(?:cap(?:ture)?\s+|qui(?:etly)?\s+|noi(?:sily)?\s+)*use\s+"?(?P<path>[^"\r\n,]+?\.dta)"?
+1-read	stata	MULTILINE	-	^\s*(?:cap(?:ture)?\s+|qui(?:etly)?\s+|noi(?:sily)?\s+)*(?:import delimited|import excel|insheet|infile)\b[^\r\n]*?"?(?P<path>[^"\s,]+\.(?:csv|tab|txt|xlsx|xls|dat|dta))"?
+1-invoke	R	none	path	\bsource\s*\(\s*["'](?P<path>[^"'\r\n]+)["']
+1-invoke	python	MULTILINE	module	^\s*(?:from|import)\s+(?P<path>[A-Za-z_][\w.]*)
+1-invoke	stata	MULTILINE	path	^\s*(?:cap(?:ture)?\s+|qui(?:etly)?\s+|noi(?:sily)?\s+)*(?:do|run)\s+"?(?P<path>[^"\r\n,]+?\.do)"?
+1-launch	any	none	path	\b(?:Rscript|python3?|stata(?:-mp|-se)?)\b['"]?[\s,]*['"]?(?P<path>[^"'\s;|&,]+\.(?:do|R|r|py))\b
+1-setting_read	any	none	-	\b(?:CERTIFIED_SEED|CERTIFIED_STEP|CERTIFIED_DEPTH|R_PROFILE_USER|R_ENVIRON_USER|PYTHONPATH|PYTHONNOUSERSITE|S_ADO)\b
+2-write	R	none	-	\b(?:write\.[A-Za-z_.]+|write_[a-z_]+|saveRDS|save\.image|save|ggsave|pdf|png|jpeg|tiff|bmp|svg|cairo_pdf|sink|writeLines|dev\.copy2pdf|stargazer|texreg|htmlreg|modelsummary|saveWorkbook)\s*\([^()\r\n]*?["'](?P<path>[^"'\r\n]+)["']
+2-write	R	none	-	\bcat\s*\([^()\r\n]*?file\s*=\s*["'](?P<path>[^"'\r\n]+)["']
+2-write	python	none	-	\bopen\s*\(\s*["'](?P<path>[^"'\r\n]+)["']\s*,\s*(?:mode\s*=\s*)?["'][rb+]*[wax][a-zA-Z+]*["']
+2-write	python	none	-	\.(?:to_csv|to_excel|to_parquet|to_pickle|to_json|to_stata|to_feather|savefig|save)\s*\(\s*["'](?P<path>[^"'\r\n]+)["']
+2-write	python	none	-	\b(?:np|numpy)\.save(?:txt|z)?\s*\(\s*["'](?P<path>[^"'\r\n]+)["']
+2-write	stata	MULTILINE	-	^\s*(?:cap(?:ture)?\s+|qui(?:etly)?\s+|noi(?:sily)?\s+)*(?:save|saveold|export delimited|export excel|outsheet|graph export|graph save|esttab|estout|outreg2?|putexcel|putdocx|tabout|log using)\b[^\r\n]*?"?(?P<path>[^"\s,]+\.[A-Za-z0-9]+)"?
+3-reseed	any	none	masked	\bset\.seed\s*\(
+3-reseed	any	none	masked	\.Random\.seed\s*(?:<<-|<-|=)\s*(?:parallel::)?nextRNG(?:Sub)?Stream\s*\(
+3-reseed	any	none	unmasked	\.Random\.seed\s*(?:<<-|<-|=)(?!\s*(?:parallel::)?nextRNG(?:Sub)?Stream\s*\()
+3-reseed	any	none	unmasked	\bassign\s*\(\s*["']\.Random\.seed["']
+3-reseed	any	none	unmasked	\bRNGkind\s*\([^)]*["']user
+3-reseed	any	none	masked	\bclusterSetRNGStream\s*\(|\bfuture\.seed\s*=\s*[0-9]
+3-reseed	any	none	unmasked	\b(?:registerDoRNG|RNGseq|setSeed|set\.generator|dqset\.seed)\s*\(
+3-reseed	any	none	unmasked	%dorng%
+3-reseed	any	none	unmasked	\btrainControl\s*\([^)]*\bseeds\s*=
+3-reseed	any	none	masked	\b(?:random\.seed|random\.Random|(?:numpy|np)\.random\.(?:seed|default_rng|RandomState|Generator|PCG64|PCG64DXSM|MT19937|Philox|SFC64|SeedSequence)|torch\.manual_seed|torch\.cuda\.manual_seed(?:_all)?)\s*\(
+3-reseed	any	none	unmasked	\b(?:random\.setstate|random\.SystemRandom|os\.urandom|torch\.Generator|torch\.set_rng_state|torch\.cuda\.set_rng_state(?:_all)?)\s*\(
+3-reseed	any	none	unmasked	\.(?:set_state\s*\(|bit_generator\.state\s*=)
+3-reseed	any	none	unmasked	\b(?:jax\.random\.(?:key|PRNGKey)|(?:tf|tensorflow)\.random\.(?:set_seed|Generator\.from_seed|Generator)|cupy\.random\.(?:seed|RandomState|default_rng)|numba\.cuda\.random\.create_xoroshiro128p_states|randomgen\.\w+)\s*\(
+3-reseed	any	none	unmasked	\b(?:LGBM\w+|lgb\.\w+|lightgbm\.\w+|CatBoost\w+|catboost\.\w+)\s*\([^)]*\b(?:random_state|random_seed|seed)\s*=
+3-reseed	any	none	unmasked	\b(?:srand|srandom|srand48|seed48|lcong48|random_seed|arc4random_stir)\s*\(
+3-reseed	any	none	unmasked	\bstd::(?:mt19937(?:_64)?|minstd_rand0?|ranlux(?:24|48)(?:_base)?|knuth_b|default_random_engine|random_device|seed_seq)\b
+3-reseed	any	none	unmasked	\b(?:curandCreateGenerator|curandSetPseudoRandomGeneratorSeed|hiprandCreateGenerator)\s*\(|\bsitmo::
+3-reseed	any	none	unmasked	\b(?:Random\.seed!|MersenneTwister|Xoshiro256\*\*|Random\.default_rng)\s*\(
+3-reseed	any	MULTILINE	unmasked	^\s*(?:cap(?:ture)?\s+|qui(?:etly)?\s+|noi(?:sily)?\s+)*set\s+(?:seed|rng|rngstate|rngstream|sortseed|sortrngstate)\b
+3-reseed	any	none	unmasked	\b(?:bootstrap|simulate|permute|bsample|boottest|ritest|parallel)\b[^\r\n]*\b(?:seed|seeds)\s*\(
+3-reseed	any	none	unmasked	\brseed\s*\(
+3-reseed	any	none	unmasked	\brngstate\s*\(\s*[^)\s]

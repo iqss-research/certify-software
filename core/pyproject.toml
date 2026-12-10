@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rulebook"
+version = "0.2.0"
+description = "The rule book code and the checker for replication certification (King, Xu and Yang, 2026): fingerprints, canonical encoding, packing, signatures, the signed objects, and the reader's ten findings."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Academic and Non-Commercial Research Use Software License and Terms of Use (President and Fellows of Harvard College); the text is in LICENSE.txt" }
+dependencies = [
+    "cryptography==48.0.0",
+    "opentimestamps-client==0.7.2",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.1.1"]
+
+[project.scripts]
+rulebook = "rulebook.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rulebook", "rulebook.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

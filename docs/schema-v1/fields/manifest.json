@@ -1,0 +1,4 @@
+{ "_object": "M_i and M_n",
+  "_status": "DRAFT (as this implementation writes them)",
+  "_spec": "path-sorted array of [path,hash]; leaf H(0x00||enc([path,hash])); stored under its root",
+  "_impl_0_9_0": "unsorted JSON object {path: hash} in trace.json" }

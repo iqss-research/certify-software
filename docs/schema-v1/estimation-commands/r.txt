@@ -1,0 +1,13 @@
+lm
+glm
+lmer
+glmer
+felm
+feols
+ivreg
+plm
+coxph
+nls
+marginaleffects::avg_slopes
+marginaleffects::predictions
+emmeans::emmeans

@@ -1,0 +1,45 @@
+{
+  "_object": "ledger snapshot -- a signed copy of the whole ledger deposited as an archival object under its own version-specific DOI, at least daily",
+  "_status": "DRAFT (2026-09-04; served at GET /snapshot; keylog since 2026-10-09)",
+  "_signed_object": {
+    "statement_type": {
+      "value": "ledger_snapshot"
+    },
+    "archive_identity": {
+      "type": "object, as in head"
+    },
+    "protocol_context": {
+      "type": "object, as in head"
+    },
+    "time": {
+      "type": "integer unix seconds"
+    },
+    "entries": {
+      "type": "array of E_i in order"
+    },
+    "documents": {
+      "type": "object H_enc_doc -> document (D, W, K, P, each with its signatures: {statement, signatures}; signatures.md)",
+      "note": "2026-09-06: the snapshot carries the documents, not only their hashes, so anyone can recount the landing-page counts (paper sm:dataverse, sm:calculus)"
+    },
+    "size": {
+      "type": "integer"
+    },
+    "root": {
+      "type": "hex64, the wrapped root over entries"
+    },
+    "heads": {
+      "type": "array of signed heads, each {statement, signatures, proof (the .ots bytes as base64, or null)} ascending size (2026-10-09)"
+    },
+    "keylog": {
+      "type": "array of key-log entries, each {statement, signatures}",
+      "note": "present since 2026-10-09: the root-signed entries"
+    }
+  },
+  "_envelope": {
+    "snapshot": "<the object above>",
+    "snapshot_sha256": "H(enc(snapshot))",
+    "signatures": "{ed25519, mldsa87} over enc(snapshot), hex (DRAFT spelling, 2026-12-04, signatures.md)"
+  },
+  "_use": "the reference head for finding 10's consistency half: verify-cert --reference-head takes any signed head document (optionally with a consistency_proof key) -- the newest head in a snapshot is the natural choice",
+  "_note": "mirrorable by other archives; survives the archive"
+}

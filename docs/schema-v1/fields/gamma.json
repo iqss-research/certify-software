@@ -1,0 +1,11 @@
+{
+  "_object": "gamma (nonce context; enc as a 4-array in this order); the input of the verifiable random function (RFC 9381) that yields nu and the seed proof, not a field of D",
+  "_status": "IMPLEMENTED (2026-10-13: (nu, phi) = VRF(k_seed,priv, enc(gamma)); 2026-09-04: four entries)",
+  "_order": [
+    "id",
+    "H_Pstar",
+    "key_id",
+    "beta[source,height,block_hash]"
+  ],
+  "_note": "t_arr is deliberately NOT in gamma: it stays in D, bounded by finding 9 (sm:deposit)"
+}

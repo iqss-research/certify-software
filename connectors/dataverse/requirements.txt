@@ -1,0 +1,10 @@
+# certify-dv uses the Python standard library plus this repository's four packages, installed
+# from their folders (the archive runs inside the connector's process; the author's program is
+# needed for recognizing the installed build and for the reader's script; the shared package
+# holds what every repository connector shares), and truststore for https on a python.org
+# Python (macOS ships it without root certificates).
+-e ../../core
+-e ../../archive
+-e ../../author
+-e ../shared
+truststore

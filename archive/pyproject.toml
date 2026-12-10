@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "archive_service"
+version = "0.1.0"
+description = "The archive service for replication certification (King, Xu and Yang, 2026): receipts with the archive's seed, the gate and the witness, the ledger with signed heads, timestamps, the key log, storage, and the certificate bundle."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Academic and Non-Commercial Research Use Software License and Terms of Use (President and Fellows of Harvard College); the text is in LICENSE.txt" }
+dependencies = [
+    "rulebook",
+    "cryptography==48.0.0",
+    "opentimestamps-client==0.7.2",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.1.1"]
+
+[project.scripts]
+archive-service = "archive_service.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["archive_service*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
