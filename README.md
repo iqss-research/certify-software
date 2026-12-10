@@ -4,7 +4,7 @@ Software for replication certification, the protocol in King, Xu and Yang, *Repl
 Certification at Publication: Checkable by Anyone, Anywhere, in Seconds, Forever*
 (<https://gking.harvard.edu/certify>). An author's replication files are certified once, before
 publication, by one recorded run under a seed the archive issues, and anyone can check the
-certificate by machine afterwards.
+certificate afterwards.
 
 The service is in beta testing at <https://certify.iq.harvard.edu>, where the instructions for
 authors, journals and archives and the released program are.
