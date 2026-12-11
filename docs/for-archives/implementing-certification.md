@@ -66,12 +66,14 @@ repository side; "not yet" means it exists in no code of ours (Section 8 collect
 | Duty, as the paper lists it | In plain words | Where | Status |
 |---|---|---|---|
 | Keys and the trust root | One signing key, since December 2026 an Ed25519 key and an ML-DSA-87 key under one key id, and one seed key for the verifiable random function, generated on the device that uses them and never copied off it, with the one-way chain of seed links drawn beside the seed key; a root key pair kept offline that signs only the key log; the root's public key, the pinned block hash and the key log published under version-specific DOIs | `archive_service/keys.py`, `keylog.py`, `seedchain.py`; `archive-service root-key`, `init`, `rotate` | built; the root's public key goes into the snapshot dataset with the first daily snapshot (the connector's `snapshot_dataset_pid`, 8 October 2026) |
-| Draft until the certificate is linked | Accept the closed dataset into an unpublished draft; refuse an unrecognized build of the author's program; hash the bytes received, never an author-computed hash; run the dependency audit; read the public random value (the newest Bitcoin block with six confirmations) and refuse if no node answers; only then sign the receipt with its nonce and seed, append its ledger line, submit its hash to the timestamp service, and keep the draft unpublished | `deposit.py`, `pulse.py`, `timestamps.py`, `attest.py`; the draft itself: connector | built; at the attestation deadline a stand-in attestor records the duty (8 October 2026), since the real transaction needs a funded wallet, which is the operator's to provide |
+| Draft until the certificate is linked | Accept the closed dataset into an unpublished draft; refuse an unrecognized build of the author's program; hash the bytes received, never an author-computed hash; run the dependency audit; read the public random value (the newest Bitcoin block with six confirmations) and refuse if no node answers; only then sign the receipt with its nonce and seed, append its ledger line, submit its hash to the timestamp service, and keep the draft unpublished | `deposit.py`, `pulse.py`, `timestamps.py`; the draft itself: connector | built |
+| The attestation deadline | If twelve hours after issuing a receipt no Bitcoin block yet records its hash, conclude that something went wrong and start over: reissue the receipt for cause under a new seed, keep the dead receipt beside the replacement, and tell the depositor to run the certified run again and the operator what happened; or, where the archive keeps a funded wallet, pay instead to record the hash in a transaction of the archive's own, watch it until it confirms, raising the fee if it lags, and let the receipt's proof climb through that transaction to the block | `later_pass.py` (the deadline, the reissue through `deposit.reissue`), `attest.py` (the optional attestor, the watch, the fee bump), `wallet.py` (the archive's own key and the signed transaction), `blockproof.py` (the proof from the block); `archive-service wallet enable`, `wallet address`, `wallet balance`; the depositor's notice and the operator's log and `/health` line: connector | built; the default is to start over, since 11 December 2026 (the archive informs the depositor and the operator that the run must start over); the wallet is optional, built 10 December, exercised against the public explorer for the address and the balance and tested with stand-ins only, never with a transaction (Section 8); on the test server every receipt so far confirmed through the free calendars within about an hour, so the deadline has never come |
 | After the certified run | One certificate per receipt; only the depositor (or an account it authorized) may submit; run every finding that can be judged now and refuse on any failure; wait for the receipt's proof to confirm inside the window; sign the witness; timestamp the certificate; expose one of five states: submitted, refused, sealed, confirmed, failed; an unchanged retry gets the same answer | `seal.py` (the gate, findings 1 to 6 and 9), `later_pass.py` (findings 7, 8, 10 and the states), `records.py`, `deposit.reissue` | built; the depositing account may let another account submit (`POST /authorize`, 8 October 2026); reissue for cause since 8 October (a receipt or witness the archive itself made unusable is reissued and both objects stay in the bundle); a refusal the archive's own key log caused is judged afresh once the log is right (21 October) |
 | Storage | Content addressing: a file's name on disk is its hash; write to a temporary file, flush, re-read, re-hash, move into place read-only; quarantine a file whose bytes no longer match its name; serve the packed dataset as one opaque file, exempt from any unpacking; store the certificate and everything the check reads beside it | `storage.py`, `bundles.py`; the file in the repository: connector | built |
 | The certificate field | Written by the signing service, read-only to depositors and curators; links the stored certificate and records its hash, the grade, the exception mark, the seed-sensitivity summary, the counts, the state; the version publishes only after the archive has checked that the linked certificate's receipt names this version's file | connector (`fields_writer.py`, `certificate_fields.py`, `verdicts.py`) | built for Dataverse |
 | Ledger, proofs and snapshots | Append the D line at the receipt, the W line at the seal, the P line at publication; sign a head at the anchoring interval and timestamp it; serve heads, inclusion proofs and consistency proofs; deposit a signed snapshot of the whole ledger at least daily under its own DOI, mirrored by other archives; never rewrite a published version, never reduce a certified version to a bare tombstone; show the ledger's four counts on the landing page | `ledger.py` (an RFC 9162 Merkle log), `Archive.anchor`, `Archive.snapshot`, the connector's daily snapshot deposit and `/counters/<receipt hash>` | built since 8 October 2026: the snapshot is deposited daily as a new version of the dataset the connector names, the ledger's counts are served and shown on the Certify page ("The record"); the mirroring of snapshots is for other archives to do |
-| Renewal | Re-timestamp the stored evidence under a successor hash function while SHA-256 still stands; store the Bitcoin block headers once, so the check runs with no network | — | not yet |
+| Renewal | Re-timestamp the stored evidence under a successor hash function while SHA-256 still stands | `archive_service/renewal.py`: every stored object hashed under the function (sha3-256 by default) into a Merkle tree, the signed renewal statement on the ledger (kind `R`), its digest timestamped; bundles carry the renewals that cover them and the checker's part 8.3 reads them (`docs/schema-v1/renewal.md`) | built 11 December 2026 |
+| The stored block headers | Store the Bitcoin block headers once, beside the proofs, so the check of every certificate's dates runs with no network: 80 bytes a block, each checked for continuity, the difficulty rule and its proof of work; serve the chain to readers, who pin one block hash beside the trust root | `archive_service/headers.py`; `archive-service headers fetch`; `GET /headers`; the checker's `rulebook verify --headers --pin-block` | built 10 December 2026; the fetch from a public explorer takes some hours, resumes where it stopped, and a timer keeps the chain current |
 | Crash recovery | A work-log note before any permanent record; on startup, finish what completed and discard what did not; return a receipt only after its ledger line is durable | `worklog.py`, `Archive.recover` | built |
 | Interface | Two writes behind a login (deposit, submit) and the public reads (Section 4) | `interface.py`, `http.py`; in front of a repository: the connector's handler | built |
 | Operator change and the key log | Nothing already signed is signed again; a certificate is judged under the key that signed it; the key log, signed by the root, names each key's validity interval, successor and the recognized builds of the author's program | `keylog.py`, `Archive.rotate`, `recognize_builds` | built |
@@ -93,7 +95,8 @@ for any author who installs the program from the website.
 **Public reads, no login:** `GET /receipt/<hash>`, `/submission/<hash>`, `/bundle/<hash>` (the
 whole certificate folder as one zip, in the layout `rulebook verify` reads), `/heads` and
 `/heads/<size>`, `/ledger/inclusion/<position>?head=<size>`, `/ledger/consistency?from=&to=`,
-`/keylog`, `/snapshot`, `/pubkey`, `/rootkey`, `/health`. A refusal answers 422 with a plain-words reason.
+`/keylog`, `/snapshot`, `/pubkey`, `/rootkey`, `/health`, and `/headers` (the stored chain of Bitcoin
+block headers, whole, or `/headers?from=&to=` for a range by height). A refusal answers 422 with a plain-words reason.
 The exact bodies are in `docs/design/archive-interface.md`; the module `archive_service/interface.py`
 is the one place they are spelled, and both the archive's own server and the connector call it.
 
@@ -211,12 +214,50 @@ is for authors first; this document and `connectors/dataverse/dataverse/INSTALL.
 object) and the one-way chain of seed links of December 2026, which version 1 requires on every key and
 receipt; the test server moves to them with its next release, as a fresh archive. Stata runs (the program
 starts Stata in batch mode outside the tree, reads its log as the transcript and vendors the add-on
-commands the scripts load) are built and tested; the released program on the website predates them.
+commands the scripts load) are built and tested; the released program on the website predates them. The
+stored chain of Bitcoin block headers (the row above; `docs/schema-v1/headers.md`): the archive fetches
+and checks it, serves it at `/headers`, and the checker reads it with `--headers` and `--pin-block`, so
+findings 8 and 9 are evaluated offline; the test server's chain is fetched with its next release.
 
-**Duties on the paper's list that are in no code yet:** renewal (re-timestamping the stored evidence under a
-successor hash function) and the stored Bitcoin block-header chain for checks with no network; and the
-archive's own Bitcoin transaction at the attestation deadline, where a stand-in records the duty until an
-operator provides a wallet.
+**The attestation deadline: starting over is the default, a wallet is optional** (the row above). Twelve
+hours after a receipt is issued with no Bitcoin block yet recording its hash, an archive with no wallet
+concludes that something went wrong and starts over (the protocol's rule since 11 December 2026): the later
+pass reissues the receipt for cause at once, as it does after a late confirmation, under the next block's
+public random value and a new seed, with the dead receipt and whatever proof it has kept beside the
+replacement, and the connector tells the depositor by email and on the checklist page that the archive's
+timestamp did not land in time, that nothing on their side caused it, and that the certified run must be
+made again under the new seed (deposit again with the same files, which returns the replacement, then run
+and submit); the operator reads it in the event log (`receipt_reissued` with the cause `deadline`, and
+`archive_started_over`) and under `later_pass.last_started_over` on `/health`, and the software contact
+(the settings' `contact_software`) is emailed the same facts, so that a person learns of it and not only
+the log (`notice_sent` with `started_over_operator`). The replacement's receipt
+names the dead one in `supersedes` with a null in place of a confirmed time (DRAFT spelling), which the
+checker reads as this cause (finding 9.6).
+
+An archive that would rather pay than start over runs `archive-service wallet enable <state> --network
+mainnet` (or `--network signet` for a trial with free test coins), which writes the choice into the
+archive's config, makes the wallet's key under `<state>/keys/` (owner-only permission; it never leaves the
+folder, like the signing keys) and prints the address; the operator sends bitcoin to that address, checks
+it with `wallet balance` (which also prints the fee now and what one attestation costs: a few hundred
+satoshis at the fee rates of 2026, less than a cent, since the transaction is about 150 virtual bytes), and
+restarts the service. From then on the later pass broadcasts a transaction of its own for any receipt
+twelve hours old with no block yet, watches it, replaces it at a higher fee after `--bump-after` seconds
+(two hours by default) up to `--fee-ceiling` satoshis per virtual byte (100 by default), and grafts the
+proof from the block into the receipt's proof, so the receipt confirms without a reissue. With a wallet
+that is empty the archive waits and names the address and the amount needed at every pass; it does not
+start over, since the operator chose to pay. Whether the production archive gets a funded wallet, and how
+much to put in it, is the operator's decision; on the test server the free calendars have confirmed every
+receipt within about an hour, so neither path has been needed yet. How far the wallet path has been tried:
+exercised against the public explorer for the address and the balance (on the signet test network, with an empty wallet) and tested with stand-ins only: no transaction has been made with it, on signet or on Bitcoin. The trial on signet ended before any transaction was made, once starting over became the default.
+
+**Renewal (11 December 2026):** the last duty on the paper's list is built. The archive renews on its own once a
+year (`archive-service renewal-schedule` changes the interval and the function; `archive-service renew` makes one by
+hand with the service stopped): every stored object is hashed under the successor function, the signed statement
+goes on the ledger, its digest is timestamped, and once the timestamp confirms every confirmed bundle is rewritten
+with the renewals that cover it, a few per pass. `/health` shows the settings and the latest renewal; the log says
+`renewal_made`, `renewal_confirmed` and, for a stored file the renewal had to leave out, `renewal_problem`. The
+spellings are DRAFT (`docs/schema-v1/renewal.md`) until the paper's schema is designated. Every duty on the paper's
+list is now in code.
 
 **Gaps that matter to an archive other than Dataverse:** the archive service's own HTTP interface has no route
 for creating accounts; the connector does that in process. A connector in another language would need it, with
@@ -228,6 +269,18 @@ writes), the snapshot dataset (the setting is off on the test server), and email
 
 ## 9. Changes to this document
 
+- **2026-12-11, later still.** Renewal under a successor hash function is built: the row in Section 2, Section 8's
+  paragraph, and `docs/schema-v1/renewal.md` for the spellings.
+- **2026-12-11, later.** A start-over also emails the software contact, so that a person learns of it and not only the log (Section 8).
+- **2026-12-11.** The default at the attestation deadline is to start over: the row says so, and Section 8 says
+  what the depositor and the operator are told; the wallet is the optional way to pay instead.
+- **2026-12-10, in the evening.** The archive's own Bitcoin transaction at the attestation deadline is
+  built: its own checklist row, and Section 8 says what an operator does to turn it on (the wallet, the
+  funding, the network setting) and how far it has been tried (the address and the balance against the public
+  explorer; stand-ins for the rest; no transaction).
+- **2026-12-10, later the same day.** The stored chain of Bitcoin block headers is built: its own row in
+  the checklist (the renewal row keeps re-timestamping alone), the `/headers` read in Section 4, and
+  Section 8 moved it from the duties in no code to the code ahead of the test server.
 - **2026-12-10.** Section 8 brought to this date. The keys row and the two paragraphs on keys name the
   signing key's two halves, the seed key and the one-way chain in place of the earlier HMAC secret (the
   receipt's seed proof has been a verifiable random function since 13 October 2026, and every signature

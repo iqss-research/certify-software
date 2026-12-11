@@ -11,12 +11,18 @@ import hashlib
 import hmac
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
 
 from . import constants
 from .enc import enc
 
 HEX64 = re.compile(r"^[0-9a-f]{64}\Z")       # \Z, not $: a trailing line break is not hex (7 December 2026)
+
+# The hash functions by name: SHA-256, the protocol's, and the successor functions a renewal may name
+# (constants.SUCCESSOR_HASHES; 11 December 2026). Every function here is in Python's standard library.
+HASH_FUNCTIONS: dict[str, Callable[..., Any]] = {"sha256": hashlib.sha256, "sha3-256": hashlib.sha3_256, "sha3-512": hashlib.sha3_512}
 
 
 def sha256(data: bytes) -> bytes:
@@ -29,6 +35,44 @@ def sha256_hex(data: bytes) -> str:
 
 def is_hex64(value: object) -> bool:
     return isinstance(value, str) and bool(HEX64.match(value))
+
+
+def hash_function(name: str) -> Callable[[bytes], bytes]:
+    """The digest function a name spells; ValueError for a name the rule book does not know."""
+    try:
+        constructor = HASH_FUNCTIONS[name]
+    except KeyError:
+        raise ValueError(f"{name!r} is not a hash function this rule book knows: {sorted(HASH_FUNCTIONS)}") from None
+    return lambda data: constructor(data).digest()
+
+
+def digest_under(name: str, data: bytes) -> bytes:
+    return hash_function(name)(data)
+
+
+def digest_size(name: str) -> int:
+    """The digest's length in bytes under the named function (32 for SHA-256 and SHA3-256, 64 for SHA3-512)."""
+    return len(hash_function(name)(b""))
+
+
+def is_hex_digest(value: object, name: str) -> bool:
+    """Lowercase hexadecimal of the named function's digest length."""
+    return isinstance(value, str) and len(value) == 2 * digest_size(name) and bool(re.fullmatch(r"[0-9a-f]*", value))
+
+
+def file_digests(path: Path, name: str, chunk: int = 1 << 20) -> tuple[str, str]:
+    """A file's SHA-256 and its digest under the named function, both as hex, read once in chunks
+    (a packed replication dataset or a container image is read, never held whole)."""
+    hash_function(name)
+    plain, other = hashlib.sha256(), HASH_FUNCTIONS[name]()
+    with open(path, "rb") as handle:
+        while True:
+            block = handle.read(chunk)
+            if not block:
+                break
+            plain.update(block)
+            other.update(block)
+    return plain.hexdigest(), other.hexdigest()
 
 
 def nfc(path: str) -> str:

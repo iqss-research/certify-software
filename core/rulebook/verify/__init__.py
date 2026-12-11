@@ -13,6 +13,7 @@ from __future__ import annotations
 from ..bundle import Bundle
 from ..report import Report
 from ..signatures import ArchiveKey
+from .chain import StoredChain
 from .closure import check_closure_audit_and_marks
 from .context import Context, learn_spellings
 from .estimates import check_estimates
@@ -27,19 +28,24 @@ from .witness import check_witness
 from ..registry import Registry
 from ..reexecute import Checked, Plan, reexecute
 
-__all__ = ["Plan", "ReferenceHead", "TrustAnchors", "verify_bundle"]
+__all__ = ["Plan", "ReferenceHead", "StoredChain", "TrustAnchors", "verify_bundle"]
 
 
 def verify_bundle(bundle: Bundle, archive_key: ArchiveKey | None = None, reference_head: ReferenceHead | None = None, *,
-                  root_key: ArchiveKey | None = None, reexecution: Plan | None = None, registry: Registry | None = None) -> Report:
+                  root_key: ArchiveKey | None = None, reexecution: Plan | None = None, registry: Registry | None = None,
+                  chain: StoredChain | None = None) -> Report:
     """Run the ten findings over a bundle under what the reader pinned: the archive's root key,
-    which signs the key log the signing keys are then taken from, or the signing key itself. With a
-    re-execution plan (k > 0), Part 2 follows: k drawn steps re-run and judged (paper S4.2). With a
-    registry, finding 5.9a asks the public package indexes about the recorded registry digests."""
+    which signs the key log the signing keys are then taken from, or the signing key itself; and,
+    with a stored header chain, the block hash pinned beside the root, so findings 8, 9 and 10 read
+    the blocks offline. With a re-execution plan (k > 0), Part 2 follows: k drawn steps re-run and
+    judged (paper S4.2). With a registry, finding 5.9a asks the public package indexes about the
+    recorded registry digests."""
     anchors = TrustAnchors(archive_key, root_key)
     report = Report()
     report.notes.append(f"layout: {bundle.profile.name}; version-1 findings applied")
     report.notes.append(f"pinned: {anchors.describe()}")
+    if chain is not None:
+        report.notes.extend(chain.notes())
     report.notes.extend(f"profile spelling: {note}" for note in bundle.profile.notes)
     report.notes.extend(bundle.notes)
     # The numbering orders the report, not the dependencies: finding 1 re-runs finding 5's audit
@@ -55,9 +61,9 @@ def verify_bundle(bundle: Bundle, archive_key: ArchiveKey | None = None, referen
         check_closure_audit_and_marks(bundle, ctx),
         check_receipt(bundle, ctx, anchors),
         check_witness(bundle, anchors),
-        check_certificate_timestamp(bundle),
-        check_dates(bundle),
-        check_ledger(bundle, anchors, reference_head),
+        check_certificate_timestamp(bundle, chain, anchors),
+        check_dates(bundle, chain),
+        check_ledger(bundle, anchors, reference_head, chain),
     ]
     if reexecution is not None and reexecution.k > 0:
         learned = Checked(tier=ctx.tier, salt=ctx.salt, restricted=ctx.restricted, package_files=ctx.package_files, audit=ctx.audit,

@@ -58,9 +58,10 @@ hash over the installed source files of `author_program` and `rulebook`
 ## Status
 
 Beta. The spellings marked DRAFT in `docs/schema-v1/` are this implementation's until the
-paper's schema is designated. Two of the archive's duties in the paper's appendix are not built
-yet: renewing old proofs under a successor hash function, and storing the Bitcoin block headers
-for checks with no network. The code is published here with each release.
+paper's schema is designated. Every duty on the paper's list is in code, the last two since
+December 2026: the stored chain of Bitcoin block headers for checks with no network, and renewal
+of the stored evidence under a successor hash function. The code is published here with each
+release.
 
 ## Licence
 

@@ -27,6 +27,7 @@ from ..enc import enc
 from ..hashing import group_hash, is_hex64, sha256_hex
 from ..objects.custody import CustodyStatement
 from ..objects.keylog import KeyLogEntry
+from ..objects.renewal import RenewalStatement
 from ..spellings import CURRENT, Spellings
 from ..objects.pieces import SignedStatement, ToolBuild
 from ..seeds import step_seed
@@ -233,7 +234,7 @@ class ReceiptView:
     nonce: str
     seed: int
     closure_hash: str | None
-    supersedes: list[Any] | None           # [document hash of the dead receipt, its confirmed time]
+    supersedes: list[Any] | None           # [document hash of the dead receipt, its confirmed time, or null when abandoned at the attestation deadline]
     seed_proof: str | None = None          # phi, the 80-byte seed proof (none before 12 October 2026)
     chain_index: int | None = None         # l, the receipt's index in its key's one-way chain (every version-1 receipt; none in the earlier implementation's)
     chain_link: str | None = None          # chi_l, the 32-byte link the seed took, as hex
@@ -385,6 +386,51 @@ class KeyLogEntryView:
         return self.entry.custodian_keys(key_id)
 
 
+@dataclass(frozen=True)
+class RenewalObject:
+    """One object of this bundle under a renewal (renewals/<position>.json): the role the reader
+    finds it by, its kind and SHA-256 name in the renewal's leaf, its digest under the successor
+    function, and its leaf's index and path to the renewal's root."""
+    role: str
+    kind: str
+    name: str
+    digest: str
+    index: int
+    path: list[bytes]
+
+
+@dataclass
+class RenewalView:
+    """A renewal the bundle is under (paper S8, "Renewal"; renewal.md): the archive's signed
+    statement, the objects of this bundle it lists, and its timestamp."""
+    position: int                          # the renewal's ledger line
+    statement: Mapping[str, Any]
+    signatures: Signatures
+    renewal: RenewalStatement
+    objects: list[RenewalObject]
+    proof: bytes | None
+
+    @property
+    def hash_name(self) -> str:
+        return self.renewal.hash_name
+
+    @property
+    def size(self) -> int:
+        return self.renewal.size
+
+    @property
+    def root(self) -> str:
+        return self.renewal.root
+
+    @property
+    def key_id(self) -> str:
+        return self.renewal.key_id
+
+    @property
+    def previous(self) -> str | None:
+        return self.renewal.previous
+
+
 # ---- the certificate, in pieces ---------------------------------------------------------------------
 
 @dataclass
@@ -526,6 +572,7 @@ class Bundle:
     superseded_receipt: ReceiptView | None = None   # the dead receipt a reissue for cause names (paper S3.1), when carried
     superseded_receipt_proof: bytes | None = None   # its own timestamp proof
     container_image: Mapping[str, Any] | None = None   # container-image.json: the archive's note of the stored image (paper S2.1), when carried
+    renewals: list[RenewalView] = field(default_factory=list)   # the renewals under a successor hash function this bundle is under, by position
 
     def keylog_entry_for(self, key_id: str) -> KeyLogEntryView | None:
         """The newest entry the bundle carries for a key id, or None."""

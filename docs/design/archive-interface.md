@@ -39,7 +39,12 @@ archive must answer, this file says how this one does.
 | `GET /snapshot` | anyone | | the signed ledger snapshot `{"statement", "signatures"}` (schema `ledger-snapshot.json`): every leaf with its document, every head with its proof, the key log |
 | `GET /pubkey` | anyone | | the signing key as PEM (`text/plain`); a shortcut pin (`rulebook verify --archive-key`) |
 | `GET /rootkey` | anyone | | the root's public key as PEM (`text/plain`), the pin the paper asks readers for (`rulebook verify --root-key`); 404 on an archive state that never saw the root since 5 October 2026 |
-| `GET /health` | anyone | | `{"archive", "ledger_size", "protocol_version", "signing_key", "retiring_keys", "chain_links_remaining", "oldest_readable_build", "ceilings": {"size_bytes", "entries", "blob_bytes"}}`; the ceilings are this archive's own (8 December 2026), what preflight holds the tree to |
+| `GET /headers` | anyone | | the stored chain of Bitcoin block headers (`docs/schema-v1/headers.md`; paper S8, "How the evidence ages") as one file, `application/octet-stream`: 80-byte records in height order from height 0, only blocks six confirmations deep; what `rulebook verify --headers` reads; 404 while the archive holds none (10 December 2026) |
+| `GET /headers?from=<height>&to=<height>` | anyone | | the records of those heights inclusive, clipped at the tip (empty beyond it), at most 50,000 in one answer: for a reader extending a copy |
+| `GET /renewals` | anyone | | every renewal under a successor hash function (`docs/schema-v1/renewal.md`; paper S8, "Renewal"), each `{"position", "statement", "signatures", "hash", "record", "time", "size", "root", "previous", "document_hash", "proof" (the bare timestamp, base64), "proof_status", "problems"}` (11 December 2026) |
+| `GET /renewals/<position>` | anyone | | one renewal, the same shape; 404 when the ledger line is not a renewal |
+| `GET /renewals/<position>/leaves` | anyone | | its leaves, `[[kind, name, digest], ...]` in tree order, for a reader rebuilding the tree |
+| `GET /health` | anyone | | `{"archive", "ledger_size", "protocol_version", "signing_key", "retiring_keys", "chain_links_remaining", "oldest_readable_build", "ceilings": {"size_bytes", "entries", "blob_bytes"}, "headers": {"tip_height", "tip_hash", "updated_unix"}, "renewal": {"hash", "interval_seconds", "count", "latest", "next_due_unix"}}`; the ceilings are this archive's own (8 December 2026), what preflight holds the tree to; `headers` is where the stored block-header chain ends (null values while the archive holds none); `renewal` is the successor function and interval in force, how many renewals there are and the latest (11 December 2026) |
 
 Refusals answer `422` with `{"error": "<plain words>"}`; malformed requests `400`; an operator
 action without the operator's secret `403`; unknown things `404`. The `receipt_hash` is the
@@ -50,9 +55,12 @@ Since 6 October 2026 the archive also does, on its own at each later pass: a rec
 confirmed outside the coherence window is reissued for cause once a newer block lets the nonce
 rule give a new seed (the replacement names the dead receipt in `supersedes`; a repeat deposit is
 served the replacement; a certificate under the dead seed is refused with the replacement named;
-the replacement's bundle carries `receipt-superseded.json` and its proof); and a receipt pending
-twelve hours after issue is handed to the archive's attestor (config `attestor`, `stand_in` or
-`none`; a real one needs a funded wallet) or recorded as overdue for the operator. `archive-service
+the replacement's bundle carries `receipt-superseded.json` and its proof); and a receipt still
+without a block twelve hours after issue is, with no attestor (config `attestor` of kind `none`,
+the default), reissued for cause at once, the archive starting over (since 11 December 2026; the
+pass summary's `reissued` entries carry the cause, `window` or `deadline`), or, with one
+(`bitcoin`, the archive's own wallet and transaction, since 10 December 2026; `stand_in` in the
+tests), handed to it to pay. `archive-service
 serve` runs the later pass and the anchoring itself (`--pass-interval`, `--anchor-interval`).
 
 ## The states of a submission
@@ -103,6 +111,9 @@ connector's handler both call these functions, so the two cannot drift apart. Th
 - **Timers.** `serve` runs `run_pass()` every five minutes and `anchor()` every hour; `anchor()` signs a
   head only when the ledger has grown since the last one (a head is never replaced), and the pass
   names each change of a submission's state once, so the connector rewrites fields only on a change.
+  Since 10 December 2026 a third timer, `update_headers()` every ten minutes, extends the stored
+  block-header chain by a few thousand headers a round (`headers_interval_seconds`); the one-time
+  fetch of the whole chain is the operator's `archive-service headers fetch`.
 
 ## Open items
 
@@ -114,11 +125,58 @@ deposit under a dataset of its own (the connector); the bundle by the dataset's 
 version (the connector's `/bundle-of-version`); `archive-service serve` running its own timers.
 Since 8 October 2026: the container image stored beside P* by its id and served to readers
 (`POST /images`, `GET /image/<id>`, `GET /images/<id>`; the connector carries all three).
+Since 10 December 2026: the stored chain of Bitcoin block headers (`archive_service/headers.py`):
+fetched from the explorer the archive reads, checked header by header (continuity, the difficulty
+rule, the proof of work), read by the archive in place of the explorer for block hashes and times,
+kept up to date by a timer, served at `GET /headers` (whole, or a range by height) with its tip on
+`/health`; the checker reads it with `rulebook verify --headers FILE --pin-block HASH` and
+evaluates 8.2, 9.2, 9.4, 9.5 and the reissue's cause offline (`docs/schema-v1/headers.md`).
 
-Still open: the archive's own Bitcoin transaction at the attestation deadline needs a funded
-wallet (the deadline is detected and recorded; `attest.py` names the duty and takes a stand-in);
-the stored chain of Bitcoin block headers for the offline check, which needs a node or a headers
-dump; re-timestamping under a successor hash as the cryptography ages (paper S8, "Renewal"); a
+Since 10 December 2026, later the same day: the archive's own Bitcoin transaction at the
+attestation deadline (`archive_service/attest.py`, `wallet.py`, `blockproof.py`): with the config's
+`attestor` of kind `bitcoin` (`archive-service wallet enable --network signet|mainnet`), the
+archive holds a single-key wallet under `<state>/keys/`, and twelve hours after a receipt is
+issued with no block yet recording its hash it broadcasts a transaction of its own carrying the
+hash in an OP_RETURN output, watches it at every pass, replaces it at a higher fee when it lags
+(`bump_after_seconds`, under `fee_ceiling_sat_per_vbyte`), and once a block holds it builds the
+OpenTimestamps proof from the transaction's bytes and the block's Merkle path and grafts it into
+the receipt's stored proof, so the receipt confirms and the seal proceeds as with a calendar's
+proof; `wallet address` and `wallet balance` are the operator's commands; the pass summary carries
+`attested`, `attestations_replaced`, `attestations_confirmed` and `attestation_problems` (an empty
+wallet is named at every pass until funded). How far it has been tried: exercised against the public explorer for the address and the balance (on the signet test network, with an empty wallet) and tested with stand-ins only: no transaction has been made with it, on signet or on Bitcoin; a funded
+wallet on Bitcoin itself is the operator's decision.
+
+Since 11 December 2026: the default at the deadline is to start over, as the protocol now has it
+(an archive that does not get its block within twelve hours concludes that something went wrong,
+and someone is told to start over: the depositor, and the software contact by email, so that a
+person learns of it and not only the log; the record of the choice and its wording is in the project's
+private log). With no attestor, `later_pass._at_the_deadline` runs `deposit.reissue` at once:
+the replacement's `supersedes` carries the dead receipt's hash and null in place of a confirmed
+time (DRAFT spelling; `rulebook.objects.receipt` accepts it, finding 9.6 reads it as the deadline
+cause: 9.6c and 9.6d unevaluated when no proof is carried, 9.6e judged against the deadline from
+the dead receipt's asserted arrival when the stored chain dates a carried proof), the dead receipt
+is not stamped afresh, and the pass summary names the pair with the cause `deadline`; the
+connector tells the depositor (the reissue notice's deadline wording, the checklist page's
+paragraph and refreshing line) and the operator (the log's `receipt_reissued` with its cause and
+`archive_started_over`; `/health` `later_pass.last_started_over`). The attestation state `overdue`
+of 6 October is gone. With a wallet the archive pays instead, as above.
+
+Since 11 December 2026, later: renewal under a successor hash function (`archive_service/renewal.py`;
+`docs/schema-v1/renewal.md`). The later pass makes a renewal when the interval in `archive.json`
+`renewal` has passed since the last one (a year by default; `archive-service renewal-schedule` sets
+the interval and the function, `renew` makes one by hand with the service stopped): every stored
+object hashed under the function (sha3-256 by default, sha3-512 admitted), the records `[kind,
+name, digest]` in an RFC 9162 tree under that function, the signed renewal statement appended as a
+ledger line of kind `R`, and the statement's digest under the function timestamped as a bare
+OpenTimestamps timestamp (`stamp_bare`, `upgrade_bare` on the timestamp service), stamped and
+upgraded by the pass like the others. A confirmed bundle is rewritten once per confirmed renewal
+that covers it, a few per pass, with `renewals/<position>.json` (the statement and this bundle's
+objects with their leaves and paths) and `proofs/renewal-<position>.timestamp`; the checker's part
+8.3 (`rulebook/verify/renewal.py`) judges each carried renewal in four parts. The renewals are served
+at `GET /renewals` and on `/health`; the connector logs `renewal_made`, `renewal_confirmed` and
+`renewal_problem`.
+
+Still open: a
 held container image (one a licence forbids depositing, paper S2.1: today such a run must close
 without `--image`, since a capsule naming an undeposited image is refused); the image's files in
 the artifact manifest and the audit over the image's text files (finding 5.9b stays unevaluated);

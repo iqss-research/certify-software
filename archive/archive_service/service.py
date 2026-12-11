@@ -1,7 +1,8 @@
 """The archive service: the duties composed over one state folder (paper Appendix B).
 
     <state>/archive.json          name, creation time, which pulse source and timestamp service
-    <state>/keys/                 the signing key and the seed key (owner-only permission)
+    <state>/keys/                 the signing key and the seed key (owner-only permission); the wallet's key once the Bitcoin
+                                  attestor is enabled (wallet.py)
     <state>/keylog.jsonl          the root-signed key-log entries
     <state>/root.pub.pem          the root's public key: what the archive pins for its own checks of its key log, and what
                                   readers fetch at /rootkey (the private half never enters this folder)
@@ -10,7 +11,9 @@
     <state>/store/packages/       packed replication datasets by H(P*)
     <state>/store/blobs/          evidence: closure reports, certificates, manifests, transcripts, written files
     <state>/store/images/         container images by their id (kappa's container_digest), outside the size ceiling (paper S2.1)
-    <state>/proofs/               timestamp proofs of receipts and certificates
+    <state>/proofs/               timestamp proofs of receipts and certificates, and the renewals' timestamps
+    <state>/renewals/             the renewals under a successor hash function, each with its leaves (renewal.py)
+    <state>/headers/              the stored chain of Bitcoin block headers (headers.py), read in place of the explorer and served
     <state>/deposits/, deposits-by-id/, submissions/, heads-confirmed/   records
     <state>/bundles/<H(enc(rho))>/  the certificate folders the interface serves; package.pack in each is a hard link to the stored copy
     <state>/bundles/<H(enc(rho))>.zip  the zip the interface streams, a cache kept a week after its last fetch
@@ -42,10 +45,11 @@ from rulebook.verify.keys import TrustAnchors
 from .filelock import try_lock, unlock
 from . import records
 from .accounts import Accounts
-from .attest import Attestor, attestor_from_config
+from .attest import Attestor, BitcoinAttestor, attestor_from_config, bitcoin_config
 from .bundles import bundle_parts, write_submission_bundle, zip_for_serving
 from .clock import Clock, SystemClock
 from .deposit import DepositOutcome, DepositRequest, deposit
+from .headers import HEADERS_PER_ROUND, Esplora, FetchSummary, HeaderStore, fetch
 from .images import ImageError, ImageStore
 from .keylog import KeyLog, KeyLogEntry, key_entry
 from .keys import ROOT_PUBLIC_FILE, SigningKeys, generate_signing_keys, load_signing_keys, refuse_inside_repository, save_signing_keys
@@ -54,6 +58,7 @@ from .ledger import Ledger
 from .operator import OperatorSecret
 from .pulse import EsploraPulse, PulseReading, PulseSource, StandInPulse
 from .readable import version_key
+from .renewal import RenewalError, RenewalStore, checked_settings as checked_renewal_settings, default_settings as default_renewal_settings, renew, renewal_status
 from .seedchain import COUNTER_FILE
 from .seal import SubmissionOutcome, SubmissionRequest, submit
 from .storage import BytesFiles, ContentStore, JsonRecords, write_durably
@@ -79,10 +84,11 @@ class ArchiveConfig:
     oldest_readable_build: str | None = None   # the oldest certify version that can read what the archive issues (readable.py)
     attestor: dict[str, Any] = field(default_factory=lambda: {"kind": "none"})   # the archive's own attestation at the deadline (attest.py)
     ceilings: Ceilings = field(default_factory=Ceilings.former)   # this archive's size, entry and blob ceilings (rulebook.ceilings; 8 December 2026)
+    renewal: dict[str, Any] = field(default_factory=default_renewal_settings)   # {"hash": successor function, "interval_seconds": ...} (renewal.py)
 
     def to_mapping(self) -> dict[str, Any]:
         mapping = {"name": self.name, "created": self.created, "pulse": self.pulse, "timestamps": self.timestamps, "attestor": self.attestor,
-                   "ceilings": self.ceilings.to_mapping()}
+                   "ceilings": self.ceilings.to_mapping(), "renewal": self.renewal}
         if self.oldest_readable_build is not None:
             mapping["oldest_readable_build"] = self.oldest_readable_build
         return mapping
@@ -90,13 +96,15 @@ class ArchiveConfig:
     @classmethod
     def from_mapping(cls, m: dict[str, Any]) -> "ArchiveConfig":
         """An archive.json from before 8 December 2026 names no ceilings: it held deposits to the
-        former constants, which stay its ceilings until the operator sets others."""
+        former constants, which stay its ceilings until the operator sets others. One from before
+        11 December 2026 names no renewal settings and has the defaults."""
         try:
             ceilings = Ceilings.former() if m.get("ceilings") is None else Ceilings.from_mapping(m["ceilings"], where=f"{CONFIG_FILE} ceilings")
-        except CeilingsError as exc:
+            renewal = checked_renewal_settings(m.get("renewal"))
+        except (CeilingsError, RenewalError) as exc:
             raise ArchiveError(str(exc)) from exc
         return cls(m["name"], m["created"], m["pulse"], m["timestamps"], m.get("oldest_readable_build"), m.get("attestor") or {"kind": "none"},
-                   ceilings)
+                   ceilings, renewal)
 
 
 class AuthorizationRefused(ArchiveError):
@@ -164,9 +172,10 @@ class Archive:
             raise ArchiveError(f"{self.state} is not an archive state folder (no {CONFIG_FILE}); initialize it first")
         self.config = ArchiveConfig.from_mapping(json.loads(config_path.read_text()))
         self.clock: Clock = clock or SystemClock()
-        self.pulse: PulseSource = pulse or _pulse_from_config(self.config.pulse)
-        self.timestamps: TimestampService = timestamps or _timestamps_from_config(self.config.timestamps)
-        self.attestor: Attestor | None = attestor or attestor_from_config(self.config.attestor)
+        self.headers = HeaderStore(self.state / "headers")        # the stored block-header chain, read before the explorer is asked
+        self.pulse: PulseSource = pulse or _pulse_from_config(self.config.pulse, self.headers)
+        self.timestamps: TimestampService = timestamps or _timestamps_from_config(self.config.timestamps, self.headers)
+        self.attestor: Attestor | None = attestor or attestor_from_config(self.config.attestor, self.state / "keys", headers=self.headers)
         self.operator = OperatorSecret(self.state / "operator.json")
         _finish_interrupted_key_swap(self.state)
         self.keys: SigningKeys = load_signing_keys(self.state / "keys")
@@ -177,6 +186,7 @@ class Archive:
         self._refuse_keys_the_log_does_not_name()
         self.accounts = Accounts(self.state / "accounts.json")
         self.ledger = Ledger(self.state / "ledger")
+        self.renewals = RenewalStore(self.state / "renewals")
         self.packages = ContentStore(self.state / "store" / "packages")
         self.blobs = ContentStore(self.state / "store" / "blobs")
         self.images = ImageStore(self.state / "store" / "images")
@@ -264,6 +274,49 @@ class Archive:
 
     def run_pass(self) -> PassSummary:
         return run_pass(self)
+
+    @property
+    def explorer_url(self) -> str | None:
+        """The block explorer this archive reads (the timestamp service's, else the pulse's); None
+        for an archive on stand-in sources, which fetches no headers."""
+        for config, key in ((self.config.timestamps, "explorer_url"), (self.config.pulse, "base_url")):
+            if config.get("kind") != "stand-in" and config.get(key):
+                return config[key]
+        return None
+
+    def bitcoin_attestor(self) -> BitcoinAttestor:
+        """The archive's own Bitcoin attestor (attest.py), for the wallet commands; ArchiveError when
+        the config names none."""
+        if not isinstance(self.attestor, BitcoinAttestor):
+            raise ArchiveError("this archive has no Bitcoin wallet; archive-service wallet enable <state> --network signet|mainnet turns "
+                               "the attestor on and makes one")
+        return self.attestor
+
+    def enable_wallet(self, network: str, explorer_url: str | None = None, *, fee_target_blocks: int | None = None,
+                      bump_after_seconds: int | None = None, fee_ceiling: float | None = None) -> str:
+        """Turn the Bitcoin attestor on (paper S3.1, the attestation deadline): the config names the
+        network, the explorer and the limits, and the wallet's key is made now under keys/, so the
+        address can be printed and funded. Returns the address. The service is restarted for the
+        change to take."""
+        self._refuse_while_served("enable the wallet")
+        limits = {k: v for k, v in (("fee_target_blocks", fee_target_blocks), ("bump_after_seconds", bump_after_seconds),
+                                    ("fee_ceiling", fee_ceiling)) if v is not None}
+        try:
+            self.config.attestor = bitcoin_config(network, explorer_url, **limits)
+        except ValueError as exc:
+            raise ArchiveError(str(exc)) from exc
+        write_durably(self.state / CONFIG_FILE, json.dumps(self.config.to_mapping(), indent=1).encode("utf-8"))
+        self.attestor = attestor_from_config(self.config.attestor, self.state / "keys", headers=self.headers)
+        return self.bitcoin_attestor().wallet.address
+
+    def update_headers(self, limit: int | None = HEADERS_PER_ROUND, log=None, explorer_url: str | None = None) -> FetchSummary | None:
+        """Extend the stored header chain from the explorer (headers.py): a timer round adds at most
+        `limit` headers, `archive-service headers fetch` runs without one, and may name another
+        explorer of the same interface for the one-time fetch. None on stand-in sources."""
+        url = explorer_url or self.explorer_url
+        if url is None:
+            return None
+        return fetch(self.headers, Esplora(url), limit=limit, log=log, now=self.clock.now())
 
     def anchor(self) -> int:
         """Sign a head over the whole ledger now and submit it for its timestamp proof, unless the
@@ -415,6 +468,35 @@ class Archive:
         self.config.ceilings = ceilings
         write_durably(self.state / CONFIG_FILE, json.dumps(self.config.to_mapping(), indent=1).encode("utf-8"))
         return ceilings
+
+    # ---- renewal under a successor hash function (renewal.py) ------------------------------------------
+
+    def renew(self, hash_name: str | None = None) -> dict[str, Any]:
+        """A renewal now, by hand: it appends to the ledger, so the service must be stopped (its
+        own renewals, on the interval in the settings, come from its later pass)."""
+        self._refuse_while_served("renew")
+        try:
+            return renew(self, hash_name)
+        except RenewalError as exc:
+            raise ArchiveError(str(exc)) from exc
+
+    def set_renewal(self, *, hash_name: str | None = None, interval_seconds: int | None = None) -> dict[str, Any]:
+        """The successor function and the interval, each given one replacing the one in force, kept
+        in the config; the service reads them at its next start."""
+        settings = dict(self.config.renewal)
+        if hash_name is not None:
+            settings["hash"] = hash_name
+        if interval_seconds is not None:
+            settings["interval_seconds"] = interval_seconds
+        try:
+            self.config.renewal = checked_renewal_settings(settings)
+        except RenewalError as exc:
+            raise ArchiveError(str(exc)) from exc
+        write_durably(self.state / CONFIG_FILE, json.dumps(self.config.to_mapping(), indent=1).encode("utf-8"))
+        return self.config.renewal
+
+    def renewal_status(self) -> dict[str, Any]:
+        return renewal_status(self)
 
     def _merged_builds(self, current: KeyLogEntry, builds: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         """Every build the current entry recognizes, with its interval, and the ones given added: a
@@ -651,6 +733,7 @@ class Archive:
             elif note.kind == "seal":
                 actions.append(self._recover_seal(note.details))
             self.worklog.finish(note.note_id)
+        actions.extend(self.renewals.recover(self.ledger))
         return actions
 
     def _recover_deposit(self, details: dict[str, Any]) -> str:
@@ -827,19 +910,20 @@ def stand_in_configs(now: int) -> tuple[dict[str, Any], dict[str, Any]]:
     return pulse, {"kind": "stand-in"}
 
 
-def _pulse_from_config(config: dict[str, Any]) -> PulseSource:
+def _pulse_from_config(config: dict[str, Any], headers: HeaderStore | None = None) -> PulseSource:
     kind = config.get("kind")
     if kind == "esplora":
-        return EsploraPulse(config.get("base_url", "https://blockstream.info/api"))
+        return EsploraPulse(config.get("base_url", "https://blockstream.info/api"), headers=headers)
     if kind == "stand-in":
         return StandInPulse(PulseReading(config["height"], config["block_hash"], config["block_time"], config["tip_height"]))
     raise ArchiveError(f"unknown pulse source kind {kind!r}")
 
 
-def _timestamps_from_config(config: dict[str, Any]) -> TimestampService:
+def _timestamps_from_config(config: dict[str, Any], headers: HeaderStore | None = None) -> TimestampService:
     kind = config.get("kind")
     if kind == "opentimestamps":
-        return OpenTimestampsService(tuple(config.get("calendars", DEFAULT_CALENDARS)), config.get("explorer_url", "https://blockstream.info/api"))
+        return OpenTimestampsService(tuple(config.get("calendars", DEFAULT_CALENDARS)), config.get("explorer_url", "https://blockstream.info/api"),
+                                     headers=headers)
     if kind == "stand-in":
         return StandInTimestamps()
     raise ArchiveError(f"unknown timestamp service kind {kind!r}")

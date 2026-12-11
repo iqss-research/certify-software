@@ -144,9 +144,11 @@ def deposit(archive: "Archive", request: DepositRequest) -> DepositOutcome:
 
 def reissue(archive: "Archive", dead: dict[str, Any], cause: str) -> dict[str, Any] | None:
     """A receipt reissued for cause (paper S3.1; Appendix B): its proof confirmed outside the
-    coherence window, so the archive signs a replacement under a fresh pulse, nonce and seed for
-    the same deposit, naming the dead receipt and its confirmed time in `supersedes`, and keeps
-    the dead receipt with its proof beside it. A repeat deposit is then served the replacement.
+    coherence window, or the attestation deadline passed with no block recording it and no wallet
+    to pay for one (later_pass.py), so the archive signs a replacement under a fresh pulse, nonce
+    and seed for the same deposit, naming the dead receipt and its confirmed time (null at the
+    deadline) in `supersedes`, and keeps the dead receipt with whatever proof it has beside it. A
+    repeat deposit is then served the replacement.
     None when the pulse cannot be read now, or still names the dead receipt's block; the next pass
     tries again."""
     try:

@@ -30,7 +30,8 @@ def index_page(version: str) -> str:
         "<li><a href='/workflow.json'>/workflow.json</a> (the pre-publish gate), "
         "<a href='/publication-workflow.json'>/publication-workflow.json</a> (the post-publish notice)</li>"
         "<li><a href='/rootkey'>/rootkey</a>, <a href='/pubkey'>/pubkey</a>, <a href='/keylog'>/keylog</a>, <a href='/heads'>/heads</a>, "
-        "<a href='/snapshot'>/snapshot</a> (the archive's public reads)</li></ul>"))
+        "<a href='/snapshot'>/snapshot</a>, <a href='/headers'>/headers</a> (the archive's public reads; the last is the stored chain "
+        "of Bitcoin block headers)</li></ul>"))
 
 
 def tool_page(*, dataset_pid: str, status: dict[str, Any] | None, archive_url: str, made: dict[str, Any] | None,
@@ -88,6 +89,8 @@ def tool_page(*, dataset_pid: str, status: dict[str, Any] | None, archive_url: s
                      d.get("files_shown", 0))
             parts.append("<tr>" + "".join(f"<td>{html.escape(str(v) if v is not None else '')}</td>" for v in cells) + "</tr>")
         parts.append("</table>")
+        if latest and latest.get("reissued_from") and not latest.get("certificate_hash"):
+            parts.append(f"<p class='warn'>{html.escape(reissue_words(latest.get('reissue_cause')))}</p>")
         if latest and latest.get("metadata_error"):
             parts.append(f"<p class='warn'>The last write of the fields failed: {html.escape(str(latest['metadata_error']))}</p>")
             if "signed url" in str(latest["metadata_error"]).lower():
@@ -142,6 +145,21 @@ def tool_page(*, dataset_pid: str, status: dict[str, Any] | None, archive_url: s
     return page_html("Certify", "".join(parts))
 
 
+def reissue_words(cause: str | None) -> str:
+    """What the author reads on the page when the archive reissued the receipt and the run must be
+    made again: at the attestation deadline the archive started over (the default since 11 December
+    2026; nothing on the author's side caused it), or the time mark confirmed outside the window."""
+    if cause == "deadline":
+        why = ("The archive started over on this deposit: twelve hours after its receipt was issued, no Bitcoin block had "
+               "recorded the receipt's public time mark, so the archive set that receipt aside and issued a replacement with "
+               "a new seed. Nothing you did caused this; the public timestamp service was slow.")
+    else:
+        why = ("The archive reissued this deposit's receipt: the public time mark on the earlier receipt confirmed too late "
+               "to sit inside the protocol's window, so a replacement with a new seed was issued.")
+    return (f"{why} The certified run has to be made again under the new seed: run certify deposit again with the same "
+            "files (the archive returns the replacement receipt), then certify run and certify submit, as before.")
+
+
 def _refreshing_checklist(dataset_pid: str) -> str:
     """The checklist ticks itself from the service's progress record, every half minute, for as long
     as the tab stays open (2 November 2026: the page showed nothing done an hour after the
@@ -168,6 +186,10 @@ def _refreshing_checklist(dataset_pid: str) -> str:
             "  var words = 'Updated ' + new Date().toLocaleTimeString() + '; this list refreshes itself every half minute. ';"
             "  if (done['Published']) { words += 'The version is published and the archive recorded it.'; }"
             "  else if (done['Ready to publish']) { words += 'The certificate is sealed: press Publish Dataset on the dataset page in Dataverse.'; }"
+            "  else if (latest && latest.reissued_from && !latest.certificate_hash) { words += (latest.reissue_cause === 'deadline'"
+            "    ? 'The archive started over: no Bitcoin block recorded the receipt within twelve hours, which nothing on your side caused. '"
+            "    : 'The archive reissued the receipt: its time mark confirmed outside the window. ')"
+            "    + 'Run certify deposit again with the same files, then certify run and certify submit; the paragraph under the table says more.'; }"
             "  else if (latest && latest.state === 'submitted') { words += 'The archive is waiting for the public timestamp before it seals, usually one to three hours.'; }"
             "  else if (latest && (latest.state === 'refused' || latest.state === 'failed')) { words += 'The archive refused or failed this certificate; the Deposits table says why.'; }"
             "  document.getElementById('progress-note').textContent = words;"

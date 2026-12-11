@@ -4,7 +4,9 @@ refusal (v), never a deposit with the field left empty.
 
 Two sources: a stand-in for the tests, and a reader of an Esplora-style block explorer over
 HTTPS (blockstream.info by default; mempool.space speaks the same interface). Which public
-source the live service uses is a recorded decision, not a rule.
+source the live service uses is a recorded decision, not a rule. The tip's height is always
+the explorer's; the block's hash and time come from the stored header chain when it reaches
+that height (headers.py), from the explorer otherwise.
 """
 
 from __future__ import annotations
@@ -13,11 +15,14 @@ import json
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from rulebook import constants
 from rulebook.coherence import is_deep_enough
 from rulebook.hashing import is_hex64
+
+if TYPE_CHECKING:
+    from .headers import HeaderStore
 
 
 class PulseUnavailable(Exception):
@@ -56,18 +61,22 @@ class StandInPulse:
 class EsploraPulse:
     """Reads the newest block six confirmations deep from an Esplora-style API."""
 
-    def __init__(self, base_url: str = "https://blockstream.info/api", timeout: float = 15.0):
+    def __init__(self, base_url: str = "https://blockstream.info/api", timeout: float = 15.0, headers: "HeaderStore | None" = None):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.headers = headers
 
     def read(self) -> PulseReading:
         tip = int(self._get_text("/blocks/tip/height"))
         height = tip - (constants.MIN_CONFIRMATIONS - 1)
-        block_hash = self._get_text(f"/block-height/{height}").strip()
-        if not is_hex64(block_hash):
-            raise PulseUnavailable(f"the block hash at height {height} is not 64 hexadecimal characters")
-        block = self._get_json(f"/block/{block_hash}")
-        reading = PulseReading(height, block_hash, int(block["timestamp"]), tip)
+        if self.headers is not None and self.headers.has(height):
+            reading = PulseReading(height, self.headers.block_hash(height), self.headers.block_time(height), tip)
+        else:
+            block_hash = self._get_text(f"/block-height/{height}").strip()
+            if not is_hex64(block_hash):
+                raise PulseUnavailable(f"the block hash at height {height} is not 64 hexadecimal characters")
+            block = self._get_json(f"/block/{block_hash}")
+            reading = PulseReading(height, block_hash, int(block["timestamp"]), tip)
         if not is_deep_enough(reading.height, reading.tip_height):
             raise PulseUnavailable("the block read is not six confirmations deep")
         return reading

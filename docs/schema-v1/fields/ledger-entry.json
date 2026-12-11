@@ -1,9 +1,9 @@
 {
   "_object": "E_i (enc as a 4-array in this order); a leaf of the RFC 9162 tree (RFC 6962's, unchanged): H(0x00 || enc(E_i))",
-  "_status": "DRAFT (2026-09-04; P added 2026-09-07, K 2026-10-09)",
+  "_status": "DRAFT (2026-09-04; P added 2026-09-07, K 2026-10-09, R 2026-12-11)",
   "_order": [
     "i",
-    "kind(D|W|K|P)",
+    "kind(D|W|K|P|R)",
     "H_enc_doc",
     "t_i"
   ],
@@ -17,7 +17,7 @@
       "D",
       "W"
     ],
-    "note": "K since 2026-10-09; P (publication of a version carrying a certification field; document = the field contents as at publication, state excluded, statement_type publication, signed) added 2026-09-07 so the sealed-never-published count is recountable; D and W name their ledger_position, K and P do not"
+    "note": "K since 2026-10-09; P (publication of a version carrying a certification field; document = the field contents as at publication, state excluded, statement_type publication, signed) added 2026-09-07 so the sealed-never-published count is recountable; D and W name their ledger_position, K and P do not; R since 2026-12-11: a renewal statement under a successor hash function (statement_type renewal, signed; it names no ledger_position either; renewal.md)"
   },
   "H_enc_doc": {
     "type": "hex64",

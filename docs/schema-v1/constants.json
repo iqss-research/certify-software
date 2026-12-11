@@ -128,7 +128,19 @@
   "capture_code_files": ["certified_capture.R", "certified_capture.do", "certified_capture.py", "certified_seed.py"],
   "registry_digest_spelling": "sha256:<hex>: the published SHA-256 of the distribution file (wheel or CRAN binary) that holds the vendored file byte for byte at the same path (2026-10-09)",
   "identity_assurance": ["shared", "account", "orcid"],
-  "ledger_kinds": ["D", "W", "K", "P"],
+  "ledger_kinds": ["D", "W", "K", "P", "R"],
+  "merkle_scheme_renewal": "certified-renewal-v1|",
+  "successor_hashes": {
+    "_status": "DRAFT (2026-12-11): the successor hash functions a renewal may be taken under (renewal.md); the paper names none",
+    "list": ["sha3-256", "sha3-512"],
+    "default": "sha3-256",
+    "note": "the function's name as the statement's `hash` field spells it; the digests under it are lowercase hexadecimal of the function's full length (64 or 128 characters)"
+  },
+  "renewal_records": {
+    "_status": "DRAFT (2026-12-11): the public record a renewal's timestamp is on (renewal.md)",
+    "list": ["bitcoin"],
+    "note": "the statement's `record` field; the timestamp is an OpenTimestamps timestamp without the detached-file header, read from the statement's digest under the successor function"
+  },
   "T1_reported_tolerance_units": [1, 2],
   "step_index_env_var": "CERTIFIED_STEP (decimal string of the step index i; with CERTIFIED_SEED = s the loading line derives s_i and re-maps reseeds from s; 2026-09-07)",
   "seed_env_var": {

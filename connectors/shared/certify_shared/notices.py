@@ -89,12 +89,25 @@ def failed_notice(pid: str, dataset_url: str, tool_url: str, submission: dict[st
     )
 
 
-def reissued_notice(pid: str, dataset_url: str, tool_url: str, new_receipt_hash: str, contacts: Contacts) -> Notice:
+def reissued_notice(pid: str, dataset_url: str, tool_url: str, new_receipt_hash: str, contacts: Contacts,
+                    cause: str = records.REISSUE_FOR_WINDOW) -> Notice:
+    """The author's notice when the archive reissued the receipt for cause: the public time mark
+    confirmed too late (the window), or no block recorded it within twelve hours and the archive
+    started over (the deadline, the default since 11 December 2026). Neither is the author's
+    doing; both mean the certified run is made again under the new seed."""
+    if cause == records.REISSUE_FOR_DEADLINE:
+        subject = "Your deposit's receipt was reissued: the archive started over, so run the certified run again"
+        why = ("Twelve hours after your receipt was issued, no Bitcoin block had yet recorded its public time mark, so the\n"
+               "archive, as the protocol requires, started over: it set that receipt aside and issued a replacement with a\n"
+               "new seed (paper, Section 3.1). Nothing you did caused this; the public timestamp service was slow.")
+    else:
+        subject = "Your deposit's receipt was reissued: run the certified run again"
+        why = ("The public time mark on your first receipt confirmed too late to sit inside the protocol's window, so the\n"
+               "archive issued a replacement with a new seed (paper, Section 3.1).")
     return Notice(
-        "Your deposit's receipt was reissued: run the certified run again",
+        subject,
         f"The archive reissued the receipt for your replication dataset {pid}.\n\n"
-        f"The public time mark on your first receipt confirmed too late to sit inside the protocol's window, so the\n"
-        f"archive issued a replacement with a new seed (paper, Section 3.1). Nothing is lost, but the certified run\n"
+        f"{why} Nothing is lost, but the certified run\n"
         f"has to be made again under the new seed:\n\n"
         f"  1. Run `certify deposit` again with the same files; the archive returns the replacement receipt.\n"
         f"  2. Run `certify run`, then `certify submit`, as before.\n\n"
@@ -106,6 +119,25 @@ def reissued_notice(pid: str, dataset_url: str, tool_url: str, new_receipt_hash:
 
 _FOOTER = ("You receive this message because this replication dataset was registered for certification\n"
            "with your repository account. The address is used only for notices about this certificate.")
+
+def started_over_notice(pid: str, dead_receipt_hash: str, new_receipt_hash: str, dataset_url: str, tool_url: str) -> Notice:
+    """The software contact's notice when the archive started over at the attestation deadline,
+    so that a person learns of it and not only the log (11 December 2026)."""
+    return Notice(
+        f"The archive started over on a deposit: twelve hours passed with no Bitcoin block ({pid})",
+        f"Twelve hours after the receipt for the replication dataset {pid} was issued, no Bitcoin block had recorded\n"
+        f"its public time mark, so the archive started over, as the protocol requires: it set that receipt aside and\n"
+        f"issued a replacement with a new seed. The author was emailed that nothing they did caused it and that they\n"
+        f"must deposit again with the same files, then run and submit again.\n\n"
+        f"Receipt set aside: {dead_receipt_hash}\n"
+        f"Replacement receipt: {new_receipt_hash}\n\n"
+        f"It means that for twelve hours no public timestamp service landed a block carrying the hash, or none could be\n"
+        f"reached. Look at the service's event log (archive_started_over) and at the author's notice (notice_sent,\n"
+        f"reissued), and make sure the author knows what to do.\n\n"
+        f"The replication dataset's page: {dataset_url}\n"
+        f"The certification checklist: {tool_url}",
+    )
+
 
 _NOTICES: dict[str, Callable[[str, str, str, dict[str, Any], Citation | None, Contacts], Notice]] = {
     records.SEALED: sealed_notice,
@@ -125,19 +157,34 @@ class Notices:
         self.citation_for = citation_for
         self.contacts = contacts
 
-    def reissued(self, deposit: dict[str, Any], new_receipt_hash: str) -> None:
-        """The author's notice when the archive reissued the receipt for cause."""
+    def reissued(self, deposit: dict[str, Any], new_receipt_hash: str, cause: str = records.REISSUE_FOR_WINDOW) -> None:
+        """The author's notice when the archive reissued the receipt for cause (the window, or the
+        deadline at which it started over)."""
         registration = self.store.registration_by_hash(deposit.get("secret_hash"))
         address = (registration or {}).get("email")
         if self.mailer is None or not address:
             return
         pid = deposit["dataset_pid"]
-        notice = reissued_notice(pid, self.dataset_url(pid), self.tool_url(pid), new_receipt_hash, self.contacts)
+        notice = reissued_notice(pid, self.dataset_url(pid), self.tool_url(pid), new_receipt_hash, self.contacts, cause)
         try:
             self.mailer.send(address, notice.subject, notice.body)
             self.store.log("notice_sent", notice="reissued", dataset_pid=pid, receipt_hash=new_receipt_hash)
         except (OSError, smtplib.SMTPException) as exc:
             self.store.log("notice_failed", notice="reissued", dataset_pid=pid, error=str(exc))
+
+    def started_over(self, deposit: dict[str, Any], dead_hash: str, new_hash: str) -> None:
+        """The software contact's notice when the archive started over at the deadline: a person
+        learns of it, not only the log."""
+        address = self.contacts.software
+        if self.mailer is None or not address:
+            return
+        pid = deposit["dataset_pid"]
+        notice = started_over_notice(pid, dead_hash, new_hash, self.dataset_url(pid), self.tool_url(pid))
+        try:
+            self.mailer.send(address, notice.subject, notice.body)
+            self.store.log("notice_sent", notice="started_over_operator", dataset_pid=pid, receipt_hash=new_hash)
+        except (OSError, smtplib.SMTPException) as exc:
+            self.store.log("notice_failed", notice="started_over_operator", dataset_pid=pid, error=str(exc))
 
     def after_pass(self, summary: PassSummary) -> None:
         """One notice for each submission the pass sealed or found failing."""

@@ -6,7 +6,7 @@ verification; non-canonical encodings of A and R accepted as ZIP 215
 prescribes (it rejects only an s outside the group order); batch- and
 single-verification consistent.
 Every signed object carries a statement_type (deposit, witness, head,
-keylog, snapshot, publication) under the same domain-separation discipline as the
+keylog, snapshot, publication, renewal) under the same domain-separation discipline as the
 domain strings.  The signed bytes are enc(object) exactly.  Version 1
 defines no DSSE/in-toto export (2026-09-04).
 Trust root: the archive holds an OFFLINE root key used only to sign

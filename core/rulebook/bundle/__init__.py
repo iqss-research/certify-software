@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .common import BundleError, load_package
 from .layout_legacy import LEGACY_FILES, read_legacy
-from .layout_v1 import V1_FILES, BundleParts, Inclusion, SignedHead, assemble, read_parts, read_v1, write_bundle
+from .layout_v1 import V1_FILES, BundleParts, Inclusion, RenewalPart, SignedHead, assemble, read_parts, read_v1, write_bundle
 from .model import (
     LEGACY_V5_PROFILE,
     V1_PROFILE,
@@ -34,6 +34,8 @@ from .model import (
     OutputsView,
     Profile,
     ReceiptView,
+    RenewalObject,
+    RenewalView,
     StepView,
     WitnessView,
 )
@@ -41,7 +43,7 @@ from .model import (
 __all__ = [
     "AccessView", "AuditView", "BlobStore", "Bundle", "BundleError", "BundleParts", "CertificateView", "ClosureView", "CoverageView", "CustodyView",
     "EstimatesView", "FolderBlobStore", "HeadView", "Inclusion", "InclusionView", "KeyLogEntryView", "LEGACY_V5_PROFILE", "MemoryBlobStore",
-    "OutputsView", "Profile", "ReceiptView", "SignedHead", "StepView", "V1_PROFILE", "WitnessView", "assemble",
+    "OutputsView", "Profile", "ReceiptView", "RenewalObject", "RenewalPart", "RenewalView", "SignedHead", "StepView", "V1_PROFILE", "WitnessView", "assemble",
     "detect_layout", "load_package", "read_bundle", "read_parts", "write_bundle",
 ]
 

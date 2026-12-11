@@ -1,4 +1,5 @@
-"""The commands: `rulebook verify <certificate folder> --root-key <pem>` (or `--archive-key <pem>`),
+"""The commands: `rulebook verify <certificate folder> --root-key <pem>` (or `--archive-key <pem>`;
+`--headers <chain file> --pin-block <hash>` for the dates check offline),
 and `rulebook unpack <packed file> <folder>` for a reader who received a restricted deposit's
 evidence as one packed file.
 
@@ -18,6 +19,7 @@ from pathlib import Path
 from . import licence
 from . import __version__
 from .bundle import BundleError, read_bundle
+from .headers import HeaderChainError
 from .languages import LANGUAGES
 from .objects import ValidationError
 from .pack import PackError, unpack
@@ -25,7 +27,7 @@ from .reexecute import Plan
 from .registry import PublicRegistries
 from .report import render
 from .signatures import ArchiveKey, KeyFileError
-from .verify import ReferenceHead, verify_bundle
+from .verify import ReferenceHead, StoredChain, verify_bundle
 
 try:                                     # a python.org Python ships no root certificates; the author's program depends on
     import truststore                    # truststore, so a reader who installed it from the site has it in the same environment
@@ -53,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the closed replication dataset P*: a packed file or a folder (when the bundle does not carry it)")
     verify.add_argument("--reference-head", type=Path,
                         help="a newer signed ledger head with a consistency proof, as JSON (a ledger snapshot's head)")
+    verify.add_argument("--headers", type=Path, metavar="FILE",
+                        help="the stored chain of Bitcoin block headers (80-byte records in height order from height 0, as the archive serves "
+                             "at /headers): the blocks the proofs and the public random value name are then read offline (findings 8, 9 and 10)")
+    verify.add_argument("--pin-block", metavar="HASH",
+                        help="the hash of one Bitcoin block, pinned beside the trust root and obtained away from the files; the stored chain "
+                             "is evidence through it, and blocks after it are provisional")
     verify.add_argument("--re-execute", type=int, default=0, metavar="K",
                         help="also re-execute K steps drawn at random from the replayable ones and judge them at the tier (paper S4.2); "
                              "0, the default, is the record check alone")
@@ -109,6 +117,14 @@ def main(argv: list[str] | None = None) -> int:
             reference = ReferenceHead.from_file(args.reference_head)
         except (OSError, ValidationError) as exc:
             return _unreadable(f"Cannot read the reference head {args.reference_head}: {exc}")
+    chain = None
+    if args.pin_block is not None and args.headers is None:
+        return _unreadable("--pin-block goes with --headers: the pinned block hash is read in the stored chain of block headers.")
+    if args.headers is not None:
+        try:
+            chain = StoredChain.from_file(args.headers, args.pin_block)
+        except (OSError, HeaderChainError) as exc:
+            return _unreadable(f"Cannot read the header chain {args.headers}: {exc}")
 
     plan = None
     if args.re_execute:
@@ -124,12 +140,13 @@ def main(argv: list[str] | None = None) -> int:
         plan = Plan(k=args.re_execute, interpreters=interpreters, decline_over_s=args.decline_over, draw_seed=args.draw_seed,
                     fetch=args.fetch, held=held, held_salt=held_salt, closure_seed=args.closure_seed, image=args.image, scratch_parent=args.scratch)
     report = verify_bundle(bundle, archive_key, reference, root_key=root_key, reexecution=plan,
-                           registry=PublicRegistries() if args.registry else None)
+                           registry=PublicRegistries() if args.registry else None, chain=chain)
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
     else:
         print(f"Checking {args.folder}")
-        print("Pinned: " + ", ".join(f"{name} {path}" for name, path in (("root key", args.root_key), ("archive key", args.archive_key)) if path is not None))
+        print("Pinned: " + ", ".join(f"{name} {value}" for name, value in (("root key", args.root_key), ("archive key", args.archive_key),
+                                                                 ("block hash", args.pin_block)) if value is not None))
         print("")
         print(render(report, verbose=args.verbose))
     return EXIT_FAILED if report.failed else EXIT_OK

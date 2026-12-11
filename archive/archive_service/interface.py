@@ -16,6 +16,7 @@ process, both speak through this module, so the two cannot drift apart.
     GET  /receipt/<hash>  /submission/<hash>  /bundle/<hash>  /heads  /heads/<size>
          /ledger/inclusion/<position>?head=<size>  /ledger/consistency?from=<size>&to=<size>
          /keylog  /snapshot  /pubkey  /rootkey  /health  /counters/<receipt hash>
+         /headers  (the stored block-header chain, whole)   /headers?from=<height>&to=<height>  (a range of it)
          /images/<image id>  (the record)   /image/<image id>  (the file, once a deposit that is not restricted names it)
 """
 
@@ -35,6 +36,7 @@ from rulebook.bundle.common import manifest_from
 from rulebook.objects import ToolBuild
 
 from .deposit import DepositOutcome, DepositRequest
+from .renewal import renewal_json
 from .seal import SubmissionRequest
 
 if TYPE_CHECKING:
@@ -161,13 +163,24 @@ def public_read(archive: "Archive", parts: list[str], query: Mapping[str, list[s
                           "signing_key": archive.keys.key_id, "retiring_keys": [e["key_id"] for e in archive.keylog.retiring()],
                           "chain_links_remaining": None if chain is None else chain.remaining,
                           "oldest_readable_build": archive.config.oldest_readable_build,
-                          "ceilings": archive.config.ceilings.to_mapping()})
+                          "ceilings": archive.config.ceilings.to_mapping(),
+                          "headers": archive.headers.status(),
+                          "renewal": archive.renewal_status()})
     if parts == ["pubkey"]:
         return Read(HTTPStatus.OK, archive.keys.public_key_file.pem, "text/plain")
     if parts == ["rootkey"]:
         if archive.root_public is None:
             return Read(HTTPStatus.NOT_FOUND, b"this archive's state folder does not hold the root's public key yet\n", "text/plain")
         return Read(HTTPStatus.OK, archive.root_public.pem, "text/plain")
+    if parts == ["headers"]:
+        return headers_read(archive, query)
+    if parts == ["renewals"]:
+        return json_read([renewal_json(archive, record) for record in archive.renewals.entries()])
+    if len(parts) in (2, 3) and parts[0] == "renewals" and parts[1].isdigit() and parts[2:] in ([], ["leaves"]):
+        record = archive.renewals.get(int(parts[1]))
+        if record is None:
+            return _missing("no such renewal")
+        return json_read(archive.renewals.leaves(record["position"]) if len(parts) == 3 else renewal_json(archive, record))
     if parts == ["heads"]:
         return json_read([head_json(h) for h in archive.ledger.heads()])
     if len(parts) == 2 and parts[0] == "heads" and parts[1].isdigit():
@@ -210,6 +223,19 @@ def public_read(archive: "Archive", parts: list[str], query: Mapping[str, list[s
             return json_read({"error": "this image is part of a restricted deposit's evidence set; ask the repository for access"}, HTTPStatus.FORBIDDEN)
         return Read(HTTPStatus.OK, b"", "application/x-tar", file=archive.images.path_for_serving(record["image_id"]))
     return None
+
+
+def headers_read(archive: "Archive", query: Mapping[str, list[str]]) -> Read:
+    """The stored block-header chain as 80-byte records in height order (headers.py): the whole file,
+    streamed, or with `from` and `to` the headers of those heights inclusive, clipped at the tip (the
+    reader asked for `from`, so knows where the answer starts); 404 while the archive holds none."""
+    if archive.headers.count == 0:
+        return _missing("this archive holds no block headers yet")
+    if "from" in query or "to" in query:
+        first = int(query.get("from", ["0"])[0])
+        last = int(query.get("to", [archive.headers.tip_height])[0])
+        return Read(HTTPStatus.OK, archive.headers.range_bytes(first, last), "application/octet-stream")
+    return Read(HTTPStatus.OK, b"", "application/octet-stream", file=archive.headers.file)
 
 
 def head_json(head: Any) -> dict[str, Any]:

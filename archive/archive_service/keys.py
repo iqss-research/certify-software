@@ -136,7 +136,8 @@ def refuse_inside_repository(folder: Path) -> None:
             raise KeyStorageError(f"{folder} is inside the repository {ancestor}; keys must live outside it or under a state/ folder")
 
 
-def _write_private(path: Path, data: bytes) -> None:
+def write_private(path: Path, data: bytes) -> None:
+    """A private file: created with owner-only permission, never overwritten (the wallet's key too, wallet.py)."""
     if path.exists():
         raise KeyStorageError(f"{path} already exists; keys are never overwritten")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -149,11 +150,11 @@ def _write_private(path: Path, data: bytes) -> None:
 
 def save_signing_keys(folder: Path, keys: SigningKeys) -> None:
     refuse_inside_repository(folder)
-    _write_private(folder / SIGNING_KEY_FILE, private_key_to_pem(keys.private))
-    _write_private(folder / SEED_KEY_FILE, private_key_to_pem(keys.seed_private))
-    _write_private(folder / SIGNING_MLDSA_KEY_FILE, private_key_to_pem(keys.mldsa_private))
-    _write_private(folder / CHAIN_FILE, keys.seed_chain.secret_json())
-    _write_private(folder / COUNTER_FILE, f"{keys.seed_chain.next_index}\n".encode("ascii"))
+    write_private(folder / SIGNING_KEY_FILE, private_key_to_pem(keys.private))
+    write_private(folder / SEED_KEY_FILE, private_key_to_pem(keys.seed_private))
+    write_private(folder / SIGNING_MLDSA_KEY_FILE, private_key_to_pem(keys.mldsa_private))
+    write_private(folder / CHAIN_FILE, keys.seed_chain.secret_json())
+    write_private(folder / COUNTER_FILE, f"{keys.seed_chain.next_index}\n".encode("ascii"))
     keys.seed_chain.folder = folder
 
 
@@ -205,8 +206,8 @@ def _required_mldsa(folder: Path, name: str) -> MLDSA87PrivateKey:
 
 def save_root_key(folder: Path, root: SigningPair) -> None:
     refuse_inside_repository(folder)
-    _write_private(folder / ROOT_KEY_FILE, private_key_to_pem(root.ed25519))
-    _write_private(folder / ROOT_MLDSA_KEY_FILE, private_key_to_pem(root.mldsa))
+    write_private(folder / ROOT_KEY_FILE, private_key_to_pem(root.ed25519))
+    write_private(folder / ROOT_MLDSA_KEY_FILE, private_key_to_pem(root.mldsa))
     (folder / ROOT_PUBLIC_FILE).write_bytes(root.public.pem)
 
 

@@ -2,7 +2,8 @@
 
 The D and W entries each carry an inclusion proof under a signed head whose signature
 verifies; the entries name the documents in hand at the positions they name; the heads'
-timestamp proofs; and, against a reference head (a ledger snapshot's or a live one), a
+timestamp proofs (confirmed against the stored header chain when the reader supplies one, as
+findings 8 and 9 confirm theirs); and, against a reference head (a ledger snapshot's or a live one), a
 consistency proof that the reference extends the certificate's heads. Cosignatures a head
 carries are listed as not checked and never change the finding's state: version 1 verifies
 none, since the reader pins only the trust root and one block hash (paper sm:anchor, 2026-11-07).
@@ -27,6 +28,7 @@ from ..signatures import Signatures
 from ..report import Finding
 from .context import LEDGER_DOCUMENTS, entry_names_document, short
 from .keys import PINNED_SOURCE, NamedKey, TrustAnchors, half_key_note, key_named, no_key_reason
+from .chain import StoredChain
 from .proof_parts import check_proof
 
 REFERENCE_TITLE = "A reference head extends the certificate's heads"
@@ -82,18 +84,19 @@ class ReferenceHead:
         return cls.from_mapping(data)
 
 
-def check_ledger(bundle: Bundle, anchors: TrustAnchors, reference: ReferenceHead | None) -> Finding:
+def check_ledger(bundle: Bundle, anchors: TrustAnchors, reference: ReferenceHead | None, chain: StoredChain | None = None) -> Finding:
     finding = Finding(10)
     tops: dict[str, bytes] = {}
     for number, kind in enumerate(("D", "W"), start=1):
-        top = _check_entry(finding, f"10.{number}", bundle, kind, anchors)
+        top = _check_entry(finding, f"10.{number}", bundle, kind, anchors, chain)
         if top is not None:
             tops[kind] = top
     _check_reference_head(finding, bundle, anchors, reference, tops)
     return finding
 
 
-def _check_entry(finding: Finding, code: str, bundle: Bundle, kind: str, anchors: TrustAnchors) -> bytes | None:
+def _check_entry(finding: Finding, code: str, bundle: Bundle, kind: str, anchors: TrustAnchors,
+                 chain: StoredChain | None = None) -> bytes | None:
     """The entry names the document at its position and climbs to a signed head. Returns the
     tree's top hash when the climb succeeds."""
     inclusion = bundle.inclusions.get(kind)
@@ -115,11 +118,12 @@ def _check_entry(finding: Finding, code: str, bundle: Bundle, kind: str, anchors
     except ValueError as exc:
         finding.failed(code + "a", "The inclusion proof climbs to the signed head's root", str(exc))
         return None
-    _check_head(finding, code, bundle, inclusion.head, anchors, top)
+    _check_head(finding, code, bundle, inclusion.head, anchors, top, chain)
     return top
 
 
-def _check_head(finding: Finding, code: str, bundle: Bundle, head: HeadView, anchors: TrustAnchors, top: bytes) -> None:
+def _check_head(finding: Finding, code: str, bundle: Bundle, head: HeadView, anchors: TrustAnchors, top: bytes,
+                chain: StoredChain | None = None) -> None:
     root = ledger_root(head.size, top)
     tree_ok = head.tree_hash is None or head.tree_hash == top.hex()
     finding.check(root == head.root and tree_ok, code + "a", "The inclusion proof climbs to the signed head's root",
@@ -142,7 +146,7 @@ def _check_head(finding: Finding, code: str, bundle: Bundle, head: HeadView, anc
         finding.unevaluated(code + "c", "The head's timestamp proof is confirmed", "the head's timestamp proof is not in the bundle")
     else:
         check_proof(finding, code + "c", code + "d", "The head's timestamp proof is for the signed head's exact bytes", head.proof,
-                    sha256_hex(enc(head.statement)), "the head")
+                    sha256_hex(enc(head.statement)), "the head", chain)
 
 
 def _check_reference_head(finding: Finding, bundle: Bundle, anchors: TrustAnchors, reference: ReferenceHead | None,

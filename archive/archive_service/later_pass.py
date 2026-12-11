@@ -1,9 +1,13 @@
 """The later pass (paper Appendix B: the pass that gathers pi's confirmation).
 
 It retries timestamp submissions the calendars refused at issue, upgrades pending proofs
-(receipts, certificates, heads), seals submissions that were waiting for their receipt's
-proof, rewrites each certificate's bundle with the proofs and inclusion proofs now available,
-and evaluates findings 7, 8 and 10 on the written bundle. A submission's state after the seal
+(receipts, certificates, heads), keeps the attestation deadline (the archive's own transaction
+with a wallet; without one, the default, the receipt is reissued and the run starts over),
+seals submissions that were waiting for their receipt's proof, rewrites each certificate's
+bundle with the proofs and inclusion proofs now available, and evaluates findings 7, 8 and 10
+on the written bundle. It also keeps the renewals under a successor hash function (renewal.py):
+one is made when the interval has passed, each one's timestamp is stamped and upgraded, and a
+confirmed bundle is rewritten once with every renewal that covers it. A submission's state after the seal
 is what the evidence earns at each pass: confirmed once its proof and its covering heads'
 proofs have confirmed, failed while a late finding fails, sealed otherwise; a failed one is
 judged again at the next pass, since the archive's own proofs can be repaired. The summary
@@ -33,10 +37,12 @@ from rulebook.verify.witness import check_witness
 from . import records
 from .deposit import reissue
 from .bundles import expire_bundle_zips, link_bundle_packages, write_submission_bundle
+from .renewal import pass_over_renewals, renew_if_due
 from .seal import evaluate
+from .attest import AttestationUnavailable
 from .seedchain import low_water
 from .stamping import stamp_receipt
-from .timestamps import TimestampUnavailable
+from .timestamps import TimestampUnavailable, graft, proof_from_branch
 
 if TYPE_CHECKING:
     from .service import Archive
@@ -45,8 +51,11 @@ if TYPE_CHECKING:
 @dataclass
 class PassSummary:
     """What one pass changed: the proofs confirmed, the submissions moved, the receipts reissued for
-    cause ([dead, replacement] pairs), the receipts the archive's attestor was asked about at the
-    deadline, and the receipts overdue with no attestor to ask."""
+    cause ([dead, replacement, cause] with the cause records.REISSUE_FOR_WINDOW or
+    REISSUE_FOR_DEADLINE, the latter the archive starting over), the receipts the archive's
+    attestor was asked about at the deadline, the attestations replaced at a higher fee ([receipt,
+    old id, new id]) and confirmed, and what stopped an attestation this pass (the wallet empty,
+    the explorer unreachable)."""
     receipts_confirmed: list[str] = field(default_factory=list)
     heads_confirmed: list[int] = field(default_factory=list)
     sealed: list[str] = field(default_factory=list)
@@ -58,7 +67,13 @@ class PassSummary:
     unreadable_proofs: list[str] = field(default_factory=list)      # stored proofs that did not read back, stamped afresh
     reissued: list[list[str]] = field(default_factory=list)
     attested: list[str] = field(default_factory=list)
-    overdue: list[str] = field(default_factory=list)
+    attestations_replaced: list[list[str]] = field(default_factory=list)
+    attestations_confirmed: list[str] = field(default_factory=list)
+    attestation_problems: list[str] = field(default_factory=list)
+    renewed: list[int] = field(default_factory=list)                    # renewals made this pass, by ledger position (renewal.py)
+    renewals_confirmed: list[int] = field(default_factory=list)         # renewals whose timestamp confirmed this pass
+    renewal_problems: list[str] = field(default_factory=list)           # stored files a renewal had to leave out, and a renewal refused
+    bundles_renewed: list[str] = field(default_factory=list)            # confirmed bundles rewritten with the renewals that cover them
 
     def note_change(self, certificate_hash: str, before: str, after: str) -> None:
         """A submission's state after this pass: named under its new state when it changed,
@@ -77,6 +92,9 @@ def run_pass(archive: "Archive") -> PassSummary:
     _pass_over_submissions(archive, summary)
     link_bundle_packages(archive)               # bundles written as copies before 30 October 2026: linked once; nothing afterwards
     expire_bundle_zips(archive)                 # the zips are a cache: a week unfetched, and they go
+    renew_if_due(archive, summary)
+    pass_over_renewals(archive, summary)
+    _attach_renewals(archive, summary)
     _note_retiring_keys(archive, summary)
     _note_chain(archive, summary)
     return summary
@@ -118,16 +136,18 @@ def _pass_over_receipts(archive: "Archive", summary: PassSummary) -> None:
     for receipt_hash in archive.deposits.keys():
         record = archive.deposits.get(receipt_hash)
         name = f"receipt-{receipt_hash}.ots"
-        if record["proof"]["status"] == records.PROOF_NONE:
-            record = stamp_receipt(archive, record)                 # under the stamping lock: a deposit mid-stamp is left alone
+        if record["proof"]["status"] == records.PROOF_NONE and not record.get("superseded_by"):
+            record = stamp_receipt(archive, record)                 # under the stamping lock: a deposit mid-stamp is left alone; a dead receipt is not stamped afresh
         if record["proof"]["status"] == records.PROOF_PENDING:
             outcome = _upgrade(archive, name, record, summary)
             if outcome is not None:
                 archive.deposits.put(receipt_hash, record)
             if outcome == records.PROOF_CONFIRMED:
                 summary.receipts_confirmed.append(receipt_hash)
-            elif outcome is None:
-                _attest_if_overdue(archive, record, summary, now)
+        if record["proof"]["status"] != records.PROOF_CONFIRMED:
+            _at_the_deadline(archive, record, summary, now)             # pending, or never accepted by a calendar: the deadline counts the same
+        if record["attestation"]["status"] in records.ATTESTATION_WATCHED:
+            _watch_attestation(archive, record, summary, now)
         if record["proof"]["status"] == records.PROOF_CONFIRMED:
             _reissue_if_outside_window(archive, record, summary)       # each pass, until a newer block lets the reissue happen
 
@@ -140,24 +160,97 @@ def _reissue_if_outside_window(archive: "Archive", record: dict[str, Any], summa
         return
     replacement = reissue(archive, record, "; ".join(problems))
     if replacement is not None:
-        summary.reissued.append([record["receipt_hash"], replacement["receipt_hash"]])
+        summary.reissued.append([record["receipt_hash"], replacement["receipt_hash"], records.REISSUE_FOR_WINDOW])
 
 
-def _attest_if_overdue(archive: "Archive", record: dict[str, Any], summary: PassSummary, now: int) -> None:
-    """Twelve hours after issue with the proof still pending (paper S3.1, the attestation deadline):
-    the archive's own attestor is asked once, or, with none configured, the receipt is recorded as
-    overdue for the operator."""
+DEADLINE_CAUSE = ("the attestation deadline passed: twelve hours after the receipt was issued no Bitcoin block had recorded "
+                  "its hash, and this archive has no wallet to pay for a transaction of its own, so it started over under a new seed")
+
+
+def _at_the_deadline(archive: "Archive", record: dict[str, Any], summary: PassSummary, now: int) -> None:
+    """Twelve hours after issue with the proof still unconfirmed (paper S3.1, the attestation
+    deadline). With an attestor, the archive's own transaction is asked for, at every pass until
+    it can be made (an empty wallet or an unreachable explorer is named for the operator each
+    time). With none, the default, the archive concludes that something went wrong and starts
+    over: the receipt is reissued for cause at once (deposit.reissue, under the next block's
+    pulse, so a pulse still naming the receipt's block makes the next pass try again; the dead
+    receipt and whatever proof it has stay beside the replacement), and the summary carries the
+    pair with its cause so the connector tells the depositor to run again and the operator sees it
+    (the protocol's rule since 11 December 2026). A receipt already superseded is left alone."""
     attestation = record.get("attestation") or {"status": records.ATTESTATION_NONE}
-    if attestation["status"] != records.ATTESTATION_NONE or not attestation_overdue(record["arrival_unix"], now):
+    if record.get("superseded_by") or attestation["status"] != records.ATTESTATION_NONE or not attestation_overdue(record["arrival_unix"], now):
         return
     if archive.attestor is None:
-        record["attestation"] = {"status": records.ATTESTATION_OVERDUE, "reference": None, "unix": now}
-        summary.overdue.append(record["receipt_hash"])
-    else:
-        reference = archive.attestor.attest(sha256(enc(record["receipt"]["statement"])))
-        record["attestation"] = {"status": records.ATTESTATION_REQUESTED, "reference": reference, "unix": now}
-        summary.attested.append(record["receipt_hash"])
+        replacement = reissue(archive, record, DEADLINE_CAUSE)
+        if replacement is not None:
+            summary.reissued.append([record["receipt_hash"], replacement["receipt_hash"], records.REISSUE_FOR_DEADLINE])
+        return
+    try:
+        reference = archive.attestor.attest(_receipt_digest(record))
+    except AttestationUnavailable as exc:
+        summary.attestation_problems.append(f"{record['receipt_hash']}: {exc}")
+        return
+    records.attestation_requested(record, reference, now)
+    summary.attested.append(record["receipt_hash"])
     archive.deposits.put(record["receipt_hash"], record)
+
+
+def _watch_attestation(archive: "Archive", record: dict[str, Any], summary: PassSummary, now: int) -> None:
+    """The archive's own transaction, watched at every pass (paper S3.1: "watch the proof until it
+    confirms, raising the fee if the transaction lags"): the first of its ids a block holds ends the
+    watch with its proof grafted into the receipt's; one still waiting past the attestor's bump time
+    is replaced at a higher fee, unless the receipt's proof has meanwhile confirmed through a
+    calendar, when the money is better kept. An explorer that cannot be reached, or a replacement
+    that cannot be made, is named for the operator and tried again at the next pass."""
+    attestor = archive.attestor
+    if attestor is None:
+        return
+    receipt_hash = record["receipt_hash"]
+    digest = _receipt_digest(record)
+    try:
+        for reference in records.attestation_references(record):
+            status = attestor.status(reference)
+            if status.confirmed:
+                _confirm_attestation(archive, record, reference, digest, summary, now)
+                return
+        proof_waiting = record["proof"]["status"] != records.PROOF_CONFIRMED
+        if proof_waiting and now - record["attestation"]["unix"] >= attestor.bump_after_seconds:
+            previous = record["attestation"]["reference"]
+            replacement = attestor.bump(previous, digest)
+            records.attestation_replaced(record, replacement, now)
+            archive.deposits.put(receipt_hash, record)
+            summary.attestations_replaced.append([receipt_hash, previous, replacement])
+    except AttestationUnavailable as exc:
+        summary.attestation_problems.append(f"{receipt_hash}: {exc}")
+
+
+def _confirm_attestation(archive: "Archive", record: dict[str, Any], reference: str, digest: bytes, summary: PassSummary, now: int) -> None:
+    """The confirmed transaction's branch, grafted into the receipt's stored proof (or stored as the
+    proof when the calendars never gave one); the receipt's proof confirms at the block's time,
+    read from the stored header chain when it reaches the block."""
+    attested = archive.attestor.proof(reference, digest)
+    receipt_hash = record["receipt_hash"]
+    name = f"receipt-{receipt_hash}.ots"
+    if record["proof"]["status"] != records.PROOF_CONFIRMED:
+        stored = archive.proofs.get(name)
+        try:
+            proof = graft(stored, attested.branch) if stored is not None else proof_from_branch(attested.branch)
+        except (ProofError, ValueError):
+            summary.unreadable_proofs.append(name)                    # the stored proof did not read: the branch alone becomes the proof
+            archive.proofs.put(name + ".unreadable", stored)
+            proof = proof_from_branch(attested.branch)
+        archive.proofs.put(name, proof)
+        block_time = archive.headers.block_time(attested.height) if archive.headers.has(attested.height) else attested.block_time
+        records.mark_proof(record, records.PROOF_CONFIRMED, attested.height, block_time)
+        summary.receipts_confirmed.append(receipt_hash)
+    records.attestation_confirmed(record, reference, attested.height, attested.block_time, now)
+    archive.deposits.put(receipt_hash, record)
+    summary.attestations_confirmed.append(receipt_hash)
+
+
+def _receipt_digest(record: dict[str, Any]) -> bytes:
+    """What the receipt's proof is for: the hash of the signed statement's bytes."""
+    return sha256(enc(record["receipt"]["statement"]))
 
 
 def _pass_over_heads(archive: "Archive", summary: PassSummary) -> None:
@@ -291,8 +384,33 @@ def _late_findings(archive: "Archive", folder) -> Report:
     bundle = read_bundle(folder)
     report = Report()
     anchors = archive.trust_anchors()
-    report.findings = [check_witness(bundle, anchors), check_certificate_timestamp(bundle), check_ledger(bundle, anchors, None)]
+    report.findings = [check_witness(bundle, anchors), check_certificate_timestamp(bundle, anchors=anchors), check_ledger(bundle, anchors, None)]
     return report
+
+
+BUNDLES_RENEWED_PER_PASS = 25
+
+
+def _attach_renewals(archive: "Archive", summary: PassSummary) -> None:
+    """A confirmed bundle is never rewritten by the pass, except once for each renewal that covers
+    it (a sealed or failed one is rewritten every pass and picks the renewals up there): a few per
+    pass, so a renewal over a large archive does not hold one pass for hours."""
+    confirmed = [record["position"] for record in archive.renewals.confirmed()]
+    if not confirmed:
+        return
+    for certificate_hash in archive.submissions.keys():
+        if len(summary.bundles_renewed) >= BUNDLES_RENEWED_PER_PASS:
+            return
+        submission = archive.submissions.get(certificate_hash)
+        if submission is None or submission["state"] != records.CONFIRMED or set(submission.get("renewals_attached") or []) >= set(confirmed):
+            continue
+        deposit = archive.deposits.get(submission["receipt_hash"])
+        if deposit is None:
+            continue
+        write_submission_bundle(archive, deposit, submission)
+        submission["renewals_attached"] = confirmed
+        archive.submissions.put(certificate_hash, submission)
+        summary.bundles_renewed.append(certificate_hash)
 
 
 def _heads_confirmed(archive: "Archive", deposit: dict[str, Any], submission: dict[str, Any]) -> bool:

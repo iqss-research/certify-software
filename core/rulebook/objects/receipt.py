@@ -149,8 +149,14 @@ def _validate_group_hashes(hashes: list[Any], where: str) -> None:
 
 def _validate_supersedes(value: object, where: str) -> None:
     """Null, or for a receipt reissued for cause the pair [ledger document hash of the dead
-    receipt, its confirmed time] (receipt.json supersedes)."""
+    receipt, its confirmed time] (receipt.json supersedes); the time is null for a receipt the
+    archive abandoned at the attestation deadline, when no block had yet recorded it (DRAFT
+    spelling, 2026-12-11)."""
     if value is None:
         return
-    if not isinstance(value, list) or len(value) != 2 or not is_hex64(value[0]) or not is_int(value[1]) or value[1] < 0:
-        raise ValidationError(f"{where}: supersedes is neither null nor [document hash, confirmed time]")
+    if not isinstance(value, list) or len(value) != 2 or not is_hex64(value[0]) or not _confirmed_time_or_null(value[1]):
+        raise ValidationError(f"{where}: supersedes is neither null nor [document hash, confirmed time or null]")
+
+
+def _confirmed_time_or_null(value: object) -> bool:
+    return value is None or (is_int(value) and value >= 0)

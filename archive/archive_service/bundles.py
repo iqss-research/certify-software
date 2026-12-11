@@ -31,12 +31,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rulebook import constants
-from rulebook.bundle import BundleParts, Inclusion, MemoryBlobStore, SignedHead, write_bundle
+from rulebook.bundle import BundleParts, Inclusion, MemoryBlobStore, RenewalPart, SignedHead, write_bundle
 from rulebook.hashing import file_salt, salt_of, sha256_hex
 from rulebook.pack import unpack
 from rulebook.qrecords import parse_lines, withheld_fields
 
 from .records import REFUSED, SUBMITTED
+from .renewal import bundle_object_names, renewal_parts_for
 
 if TYPE_CHECKING:
     from .service import Archive
@@ -63,7 +64,7 @@ def bundle_parts(archive: "Archive", deposit: dict[str, Any], submission: dict[s
     sensitivity_hash = submission.get("seed_sensitivity_hash")
     if withheld:
         published_q = archive.blobs.read(estimates_hash) if estimates_hash else None
-        return BundleParts(
+        return _with_renewals(archive, deposit, submission, BundleParts(
             certificate_bytes=certificate_bytes, receipt=deposit["receipt"], witness=witness, heads=heads, inclusions=inclusions,
             manifests=[], transcripts={}, blobs=MemoryBlobStore({}),
             keylog_entries=_governing_entries(archive, [deposit["receipt"]["statement"]] + ([witness["statement"]] if witness else [])
@@ -76,8 +77,8 @@ def bundle_parts(archive: "Archive", deposit: dict[str, Any], submission: dict[s
             receipt_proof=archive.proofs.get(f"receipt-{deposit['receipt_hash']}.ots"),
             certificate_proof=archive.proofs.get(f"certificate-{submission['certificate_hash']}.ots"),
             superseded_receipt=superseded[0], superseded_receipt_proof=superseded[1],
-        )
-    return BundleParts(
+        ))
+    return _with_renewals(archive, deposit, submission, BundleParts(
         certificate_bytes=certificate_bytes,
         receipt=deposit["receipt"],
         witness=submission["witness"],
@@ -98,7 +99,18 @@ def bundle_parts(archive: "Archive", deposit: dict[str, Any], submission: dict[s
         seed_sensitivity=archive.blobs.read(sensitivity_hash) if sensitivity_hash else None,
         packed=archive.packages.read(deposit["package_hash"]),
         superseded_receipt=superseded[0], superseded_receipt_proof=superseded[1],
-    )
+    ))
+
+
+def _with_renewals(archive: "Archive", deposit: dict[str, Any], submission: dict[str, Any], parts: BundleParts) -> BundleParts:
+    """The confirmed renewals under a successor hash function that cover the bundle's objects
+    (renewal.py), and the key-log entries for the keys that signed them beside the others."""
+    parts.renewals = renewal_parts_for(archive, bundle_object_names(parts, deposit, submission))
+    if parts.renewals:
+        signed = [parts.receipt["statement"]] + ([parts.witness["statement"]] if parts.witness else []) \
+            + [head.signed["statement"] for head in parts.heads] + [renewal.signed["statement"] for renewal in parts.renewals]
+        parts.keylog_entries = _governing_entries(archive, signed)
+    return parts
 
 
 def _image_note(archive: "Archive", deposit: dict[str, Any]) -> dict[str, Any] | None:
@@ -202,6 +214,9 @@ def _fingerprint_value(value: Any) -> Any:
         return sha256_hex(bytes(value))
     if isinstance(value, SignedHead):
         return {"signed": _fingerprint_value(value.signed), "proof": _fingerprint_value(value.proof)}
+    if isinstance(value, RenewalPart):
+        return {"position": value.position, "signed": _fingerprint_value(value.signed), "objects": _fingerprint_value(value.objects),
+                "proof": _fingerprint_value(value.proof)}
     if isinstance(value, Inclusion):
         return value.to_mapping()
     if isinstance(value, dict):

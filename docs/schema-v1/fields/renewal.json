@@ -1,0 +1,49 @@
+{
+  "_object": "renewal -- the archive signs enc(renewal) over exactly these keys when it renews the stored evidence under a successor hash function (renewal.md), appends it to the ledger as a line of kind R, and timestamps the statement's digest under that function",
+  "_status": "DRAFT (2026-12-11): the spellings this implementation signs; the paper (S8, \"Renewal\") names the duty and no field",
+  "_order_note": "enc sorts object keys, so order here is documentary; the bytes are fixed by enc",
+  "statement_type": {
+    "type": "string",
+    "value": "renewal"
+  },
+  "archive_identity": {
+    "type": "object",
+    "keys": [
+      "name",
+      "key_id"
+    ],
+    "note": "as every signed object carries it"
+  },
+  "protocol_context": {
+    "type": "object",
+    "keys": [
+      "version",
+      "key_id"
+    ],
+    "note": "as every signed object carries it; key_id names the signing key"
+  },
+  "hash": {
+    "type": "string",
+    "note": "the successor function this renewal is taken under: one of constants.json successor_hashes.list (sha3-256 by default)"
+  },
+  "record": {
+    "type": "string",
+    "note": "the public record the renewal's timestamp is on: one of constants.json renewal_records.list (bitcoin)"
+  },
+  "time": {
+    "type": "integer unix seconds",
+    "note": "the archive's clock when the leaves were taken"
+  },
+  "size": {
+    "type": "integer",
+    "note": "leaf count n, at least 1: every object the archive kept at that time"
+  },
+  "root": {
+    "type": "hex of the function's digest length (64 characters for sha3-256, 128 for sha3-512)",
+    "note": "H'('certified-renewal-v1|' || digits(n) || t) with H' the successor function and t the RFC 9162 top hash under H' over the leaves H'(0x00 || enc([kind, name, digest])), the leaves sorted by (kind, name); renewal.md"
+  },
+  "previous": {
+    "type": "hex64 or null",
+    "note": "H(enc({statement, signatures})) of the renewal before this one (its ledger document hash), null for the first: the renewals form a chain a reader can follow back"
+  }
+}

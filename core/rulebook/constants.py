@@ -22,7 +22,8 @@ DOMAIN_MERKLE = b"certified-merkle-v1|"            # Sigma: the trace's Merkle r
 DOMAIN_MANIFEST = b"certified-manifest-v1|"        # a pre-state manifest's root R_{M_i}
 DOMAIN_LEDGER = b"certified-ledger-v1|"            # the ledger's tree
 DOMAIN_SPOT = b"certified-spot-v1|"                # Lambda_spot: the spot-check's sample (paper S3.2, 12 October 2026; ours, DRAFT)
-ALL_DOMAINS = (DOMAIN_SEED, DOMAIN_STEP, DOMAIN_RESEED, DOMAIN_SEED_CHAIN, DOMAIN_MERKLE, DOMAIN_MANIFEST, DOMAIN_LEDGER, DOMAIN_SPOT)
+DOMAIN_RENEWAL = b"certified-renewal-v1|"          # a renewal's tree over the stored evidence under a successor hash function (paper S8, "Renewal"; 11 December 2026; ours, DRAFT)
+ALL_DOMAINS = (DOMAIN_SEED, DOMAIN_STEP, DOMAIN_RESEED, DOMAIN_SEED_CHAIN, DOMAIN_MERKLE, DOMAIN_MANIFEST, DOMAIN_LEDGER, DOMAIN_SPOT, DOMAIN_RENEWAL)
 
 # ---- Seeds ---------------------------------------------------------------------------------
 VRF_SUITE = "ECVRF-EDWARDS25519-SHA512-TAI"   # RFC 9381: (nu, phi) = VRF(k_seed,priv, enc(gamma)) (paper S7.2, 12 October 2026)
@@ -154,7 +155,16 @@ EMIT_MARK_FORMAT = "CERTIFIED_EMIT {n}"        # framed like the banner: where i
 TIERS = ("T0", "T0-meta", "T1", "T1-reported", "T2", "TF")
 EXCEPTION_MARKS = ("disclosed-T2", "unmasked-reseed", "unhooked-process")   # schema order
 IDENTITY_ASSURANCE = ("shared", "account", "orcid")
-LEDGER_KINDS = ("D", "W", "K", "P")
+LEDGER_KINDS = ("D", "W", "K", "P", "R")      # R: a renewal under a successor hash function (11 December 2026; ours, DRAFT)
+
+# ---- Renewal under a successor hash function (paper S8, "Renewal"; RFC 4998's idea; 11 December 2026; the spellings ours, DRAFT) ----
+# While SHA-256 still stands, the archive hashes every stored object under a second function of another construction
+# (FIPS 202's SHA-3, a sponge, where SHA-2 is a Merkle-Damgard construction), signs the root of a tree over the digests, and
+# puts it to the public record; a reader later checks the stored bytes under that function (hashing.py, merkle.py,
+# objects/renewal.py, verify/renewal.py). SHA3-512 is admitted by name; its 64-byte digest is the most the calendars take.
+SUCCESSOR_HASHES = ("sha3-256", "sha3-512")
+DEFAULT_SUCCESSOR_HASH = "sha3-256"
+RENEWAL_RECORDS = ("bitcoin",)                # the public record a renewal's timestamp goes into; a successor record would be named here
 
 T1_RELATIVE_TOLERANCE = (1, 1_000_000_000)   # 1e-9 as the integer pair
 T1_REPORTED_SIG_FIGS = 4

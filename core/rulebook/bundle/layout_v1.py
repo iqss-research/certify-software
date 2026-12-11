@@ -32,6 +32,10 @@ file names are this layout's own, DRAFT):
                                bound by the certificate's hook_records_hash (since 5 October 2026)
     evidence/seed-sensitivity.json  a restricted deposit's seed sensitivity with its per-estimate rows, which
                                the certificate then leaves out (paper S3.5; optional)
+    renewals/<position>.json   {"position": n, "statement": renewal, "signatures": ..., "objects": [{"role", "kind", "name",
+                               "digest", "index", "path"}, ...]}: a renewal under a successor hash function this bundle is
+                               under, with this bundle's objects and their paths to its root (paper S8; renewal.md; optional)
+    proofs/renewal-<position>.timestamp   its timestamp, headerless (as a calendar serves one), from the statement's digest
 
 A restricted deposit (certified_salt.bin in P*, paper S3.5 and S9) names every blob by its salted
 hash, the one its manifest entry carries; the checker verifies a blob under that rule.
@@ -59,9 +63,11 @@ from ..objects import (
     LedgerEntry,
     LedgerHead,
     Receipt,
+    RenewalStatement,
     SignedStatement,
     ValidationError,
     Witness,
+    validate_object_entry,
     written_files_as_mapping,
 )
 from ..pack import PackError, unpack
@@ -96,11 +102,15 @@ from .model import (
     KeyLogEntryView,
     OutputsView,
     ReceiptView,
+    RenewalObject,
+    RenewalView,
     StepView,
     WitnessView,
 )
 
 V1_FILES = ("certificate.json", "receipt.json", "ledger.json")
+RENEWALS_FOLDER = "renewals"
+RENEWAL_PROOF_PATTERN = "renewal-{position}.timestamp"
 
 
 @dataclass
@@ -117,6 +127,15 @@ class Inclusion:
 
     def to_mapping(self) -> dict[str, Any]:
         return {"entry": list(self.entry), "path": list(self.path), "head_size": self.head_size}
+
+
+@dataclass
+class RenewalPart:
+    """A renewal this bundle is under, as renewals/<position>.json carries it."""
+    position: int
+    signed: Mapping[str, Any]              # {"statement": renewal, "signatures": {...}}
+    objects: list[Mapping[str, Any]]       # [{"role", "kind", "name", "digest", "index", "path"}, ...]
+    proof: bytes | None = None             # proofs/renewal-<position>.timestamp
 
 
 @dataclass
@@ -144,6 +163,7 @@ class BundleParts:
     packed: bytes | None = None            # pack(P*), when the bundle carries it
     superseded_receipt: Mapping[str, Any] | None = None   # receipt-superseded.json: the dead receipt of a reissue for cause
     superseded_receipt_proof: bytes | None = None         # proofs/receipt-superseded.ots
+    renewals: list[RenewalPart] = field(default_factory=list)   # renewals/<position>.json, each with its timestamp
     notes: list[str] = field(default_factory=list)
 
 
@@ -182,7 +202,26 @@ def read_parts(folder: Path) -> BundleParts:
         hook_records=read_optional(evidence / constants.HOOK_RECORDS_FILE),
         seed_sensitivity=read_optional(evidence / constants.SEED_SENSITIVITY_FILE),
         packed=read_optional(folder / "package.pack"),
+        renewals=_renewals(folder),
     )
+
+
+def _renewals(folder: Path) -> list[RenewalPart]:
+    """renewals/<position>.json, each with proofs/renewal-<position>.timestamp, in position order;
+    a file whose name is not a position is not a renewal and is left alone."""
+    sub = folder / RENEWALS_FOLDER
+    if not sub.is_dir():
+        return []
+    parts = []
+    for path in sorted((p for p in sub.glob("*.json") if p.stem.isdigit()), key=lambda p: int(p.stem)):
+        position = int(path.stem)
+        what = f"{RENEWALS_FOLDER}/{path.name}"
+        raw = load_json(path, f"the renewal at ledger line {position}")
+        if not isinstance(raw, Mapping):
+            raise BundleError(f"{what} is not an object")
+        parts.append(RenewalPart(position, {key: raw.get(key) for key in ("statement", "signatures")}, list_at(raw, "objects", what=what),
+                                 read_optional(folder / "proofs" / RENEWAL_PROOF_PATTERN.format(position=position))))
+    return parts
 
 
 def _optional_json(path: Path, what: str) -> Any:
@@ -280,6 +319,12 @@ def write_bundle(folder: Path, parts: BundleParts) -> None:
     _write_optional(proofs / "certificate.ots", parts.certificate_proof)
     for head in parts.heads:
         _write_optional(proofs / f"head-{head.signed['statement']['size']}.ots", head.proof)
+    if parts.renewals:
+        (folder / RENEWALS_FOLDER).mkdir(exist_ok=True)
+        for renewal in parts.renewals:
+            _write_json(folder / RENEWALS_FOLDER / f"{renewal.position}.json",
+                        {"position": renewal.position, **renewal.signed, "objects": [dict(o) for o in renewal.objects]})
+            _write_optional(proofs / RENEWAL_PROOF_PATTERN.format(position=renewal.position), renewal.proof)
     _write_optional(folder / "package.pack", parts.packed)
     if not parts.manifests:
         return                                  # a withheld evidence set: nothing of it is written
@@ -334,6 +379,7 @@ def assemble(parts: BundleParts, folder: Path) -> Bundle:
             signed_entry = SignedStatement.from_mapping(raw_entry, f"keylog.json entry {i}")
             keylog_entries.append(KeyLogEntryView(signed_entry.statement, signed_entry.signatures,
                                                   KeyLogEntry.from_mapping(signed_entry.statement)))
+        renewals = [_renewal_view(r) for r in sorted(parts.renewals, key=lambda r: r.position)]
     except ValidationError as exc:
         raise BundleError(str(exc)) from exc
     steps = _step_views(certificate)
@@ -363,7 +409,20 @@ def assemble(parts: BundleParts, folder: Path) -> Bundle:
         notes=list(parts.notes),
         superseded_receipt=superseded,
         superseded_receipt_proof=parts.superseded_receipt_proof,
+        renewals=renewals,
     )
+
+
+def _renewal_view(part: RenewalPart) -> RenewalView:
+    what = f"{RENEWALS_FOLDER}/{part.position}.json"
+    signed = SignedStatement.from_mapping(part.signed, what)
+    renewal = RenewalStatement.from_mapping(signed.statement)
+    objects = []
+    for i, raw in enumerate(part.objects):
+        entry = validate_object_entry(raw, f"{what} object {i}", renewal.hash_name, renewal.size)
+        objects.append(RenewalObject(entry["role"], entry["kind"], entry["name"], entry["digest"], entry["index"],
+                                     [bytes.fromhex(p) for p in entry["path"]]))
+    return RenewalView(part.position, signed.statement, signed.signatures, renewal, objects, part.proof)
 
 
 def _unpack(packed: bytes | None) -> dict[str, bytes] | None:

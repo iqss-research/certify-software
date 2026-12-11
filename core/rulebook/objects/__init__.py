@@ -2,7 +2,7 @@
 Figure 3; schema-v1/fields/*.json).
 
 One module per object: the receipt D, the witness W, the signed ledger head, the ledger entry
-E_i, the key-log entry K, the ledger snapshot, and the certificate rho with its step records.
+E_i, the key-log entry K, the ledger snapshot, the renewal statement (kind R), and the certificate rho with its step records.
 `pieces.py` holds the small records several of them share; `validation.py` the field checks.
 
 The key names follow the schema's fields/ folder, received from the paper's authors on
@@ -20,10 +20,11 @@ from .head import HEAD_FIELDS, LedgerHead
 from .keylog import KEYLOG_FIELDS, KeyLogEntry, recognized_build, recognized_custodian
 from .pieces import Pulse, SignedStatement, ToolBuild, archive_identity, protocol_context
 from .receipt import RECEIPT_FIELDS, Receipt
+from .renewal import OBJECT_KINDS, RENEWAL_FIELDS, RenewalStatement, validate_object_entry
 from .snapshot import SNAPSHOT_FIELDS, LedgerSnapshot
 from .validation import ValidationError
 from .witness import WITNESS_FIELDS, Witness
 
 __all__ = [
-    "CERTIFICATE_FIELDS", "CUSTODY_FIELDS", "Certificate", "CustodyStatement", "HEAD_FIELDS", "KEYLOG_FIELDS", "KeyLogEntry", "LedgerEntry", "LedgerHead", "LedgerSnapshot", "Pulse", "RECEIPT_FIELDS", "Receipt", "SNAPSHOT_FIELDS", "STEP_FIELDS", "SignedStatement", "ToolBuild", "ValidationError", "WITNESS_FIELDS", "Witness", "archive_identity", "custody_finding", "protocol_context", "recognized_build", "recognized_custodian", "validate_step_record", "written_files_as_mapping",
+    "CERTIFICATE_FIELDS", "CUSTODY_FIELDS", "Certificate", "CustodyStatement", "HEAD_FIELDS", "KEYLOG_FIELDS", "KeyLogEntry", "LedgerEntry", "LedgerHead", "LedgerSnapshot", "OBJECT_KINDS", "Pulse", "RECEIPT_FIELDS", "RENEWAL_FIELDS", "Receipt", "RenewalStatement", "SNAPSHOT_FIELDS", "STEP_FIELDS", "SignedStatement", "ToolBuild", "ValidationError", "WITNESS_FIELDS", "Witness", "archive_identity", "custody_finding", "protocol_context", "recognized_build", "recognized_custodian", "validate_object_entry", "validate_step_record", "written_files_as_mapping",
 ]

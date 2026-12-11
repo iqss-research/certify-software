@@ -6,26 +6,33 @@ protocol adds a wrap: the Merkle root is H(domain || n || t) with n the leaf cou
 ASCII and t the 32-byte top hash; an empty list has root H(domain || "0").
 
 Inclusion and consistency proofs are RFC 9162's (section 2.1), applied to the top hash t unchanged.
+
+Every function here takes the hash function as its last argument, SHA-256 unless given: the
+renewal under a successor hash function (paper S8, "Renewal"; renewal.md) builds the same tree
+with that function, and `MerkleTree` keeps the subtree hashes so one tree over many leaves gives
+every leaf its path without rehashing the tree each time.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from . import constants
 from .enc import enc
-from .hashing import path_bytes, sha256, sha256_hex
+from .hashing import path_bytes, sha256
 
 LEAF_PREFIX = b"\x00"
 NODE_PREFIX = b"\x01"
 
-
-def leaf_hash(record: object) -> bytes:
-    return sha256(LEAF_PREFIX + enc(record))
+Hash = Callable[[bytes], bytes]
 
 
-def node_hash(left: bytes, right: bytes) -> bytes:
-    return sha256(NODE_PREFIX + left + right)
+def leaf_hash(record: object, hash: Hash = sha256) -> bytes:
+    return hash(LEAF_PREFIX + enc(record))
+
+
+def node_hash(left: bytes, right: bytes, hash: Hash = sha256) -> bytes:
+    return hash(NODE_PREFIX + left + right)
 
 
 def _largest_power_of_two_below(n: int) -> int:
@@ -36,28 +43,30 @@ def _largest_power_of_two_below(n: int) -> int:
     return k
 
 
-def top_hash(leaves: Sequence[bytes]) -> bytes:
+def top_hash(leaves: Sequence[bytes], hash: Hash = sha256) -> bytes:
     """t, the RFC 9162 tree hash over already-hashed leaves. The empty tree hashes the empty run."""
     n = len(leaves)
     if n == 0:
-        return sha256(b"")
+        return hash(b"")
     if n == 1:
         return leaves[0]
     k = _largest_power_of_two_below(n)
-    return node_hash(top_hash(leaves[:k]), top_hash(leaves[k:]))
+    return node_hash(top_hash(leaves[:k], hash), top_hash(leaves[k:], hash), hash)
 
 
-def wrap_root(domain: bytes, n: int, top: bytes | None) -> str:
-    """H(domain || n || t) as 64 lowercase hex; H(domain || "0") for the empty list."""
+def wrap_root(domain: bytes, n: int, top: bytes | None, hash: Hash = sha256) -> str:
+    """H(domain || n || t) as lowercase hex (64 characters under SHA-256); H(domain || "0") for the
+    empty list. The top hash must have the function's own digest length."""
     if n == 0:
-        return sha256_hex(domain + b"0")
-    if top is None or len(top) != 32:
-        raise ValueError("the top hash is 32 bytes")
-    return sha256_hex(domain + str(n).encode("ascii") + top)
+        return hash(domain + b"0").hex()
+    size = len(hash(b""))
+    if top is None or len(top) != size:
+        raise ValueError(f"the top hash is {size} bytes")
+    return hash(domain + str(n).encode("ascii") + top).hex()
 
 
-def merkle_root(domain: bytes, leaves: Sequence[bytes]) -> str:
-    return wrap_root(domain, len(leaves), top_hash(leaves) if leaves else None)
+def merkle_root(domain: bytes, leaves: Sequence[bytes], hash: Hash = sha256) -> str:
+    return wrap_root(domain, len(leaves), top_hash(leaves, hash) if leaves else None, hash)
 
 
 def records_root(domain: bytes, records: Sequence[object]) -> str:
@@ -89,9 +98,65 @@ def ledger_leaf(entry: Sequence[object]) -> bytes:
     return leaf_hash(list(entry))
 
 
+def renewal_leaf(record: Sequence[object], hash: Hash) -> bytes:
+    """A renewal's leaf, [kind, name, digest] (renewal.md), hashed under the successor function."""
+    return leaf_hash(list(record), hash)
+
+
+def renewal_root(size: int, top: bytes | None, hash: Hash) -> str:
+    """A renewal statement's root: the tree over the leaves wrapped under certified-renewal-v1|."""
+    return wrap_root(constants.DOMAIN_RENEWAL, size, top, hash)
+
+
+class MerkleTree:
+    """One RFC 9162 tree over hashed leaves with every subtree's hash kept, so the top hash costs one
+    pass and each inclusion path a walk of log n steps: a renewal over an archive's whole store
+    (tens of thousands of leaves) gives every certificate's objects their paths from one tree."""
+
+    def __init__(self, leaves: Sequence[bytes], hash: Hash = sha256):
+        self.leaves = list(leaves)
+        self.hash = hash
+        self._memo: dict[tuple[int, int], bytes] = {}
+
+    @property
+    def size(self) -> int:
+        return len(self.leaves)
+
+    def top(self) -> bytes:
+        if not self.leaves:
+            return self.hash(b"")
+        return self._subtree(0, len(self.leaves))
+
+    def path(self, index: int) -> list[bytes]:
+        """PATH(m, D[n]) for the leaf at `index`, the same list inclusion_path gives."""
+        if not 0 <= index < len(self.leaves):
+            raise ValueError("leaf index out of range")
+        return self._path(0, len(self.leaves), index)
+
+    def _subtree(self, lo: int, hi: int) -> bytes:
+        key = (lo, hi)
+        found = self._memo.get(key)
+        if found is None:
+            if hi - lo == 1:
+                found = self.leaves[lo]
+            else:
+                k = _largest_power_of_two_below(hi - lo)
+                found = node_hash(self._subtree(lo, lo + k), self._subtree(lo + k, hi), self.hash)
+            self._memo[key] = found
+        return found
+
+    def _path(self, lo: int, hi: int, index: int) -> list[bytes]:
+        if hi - lo == 1:
+            return []
+        k = _largest_power_of_two_below(hi - lo)
+        if index < lo + k:
+            return self._path(lo, lo + k, index) + [self._subtree(lo + k, hi)]
+        return self._path(lo + k, hi, index) + [self._subtree(lo, lo + k)]
+
+
 # ---- Proofs (RFC 9162 sections 2.1.3 and 2.1.4; the same as RFC 6962 section 2.1) ----------
 
-def inclusion_path(leaves: Sequence[bytes], index: int) -> list[bytes]:
+def inclusion_path(leaves: Sequence[bytes], index: int, hash: Hash = sha256) -> list[bytes]:
     """PATH(m, D[n]): the audit path for the leaf at `index`."""
     n = len(leaves)
     if not 0 <= index < n:
@@ -100,11 +165,11 @@ def inclusion_path(leaves: Sequence[bytes], index: int) -> list[bytes]:
         return []
     k = _largest_power_of_two_below(n)
     if index < k:
-        return inclusion_path(leaves[:k], index) + [top_hash(leaves[k:])]
-    return inclusion_path(leaves[k:], index - k) + [top_hash(leaves[:k])]
+        return inclusion_path(leaves[:k], index, hash) + [top_hash(leaves[k:], hash)]
+    return inclusion_path(leaves[k:], index - k, hash) + [top_hash(leaves[:k], hash)]
 
 
-def root_from_inclusion(leaf: bytes, index: int, size: int, path: Sequence[bytes]) -> bytes:
+def root_from_inclusion(leaf: bytes, index: int, size: int, path: Sequence[bytes], hash: Hash = sha256) -> bytes:
     """Recompute the top hash from a leaf and its inclusion path (RFC 9162 2.1.3.2).
 
     Raises ValueError when the path has the wrong length for the index and size.
@@ -116,13 +181,13 @@ def root_from_inclusion(leaf: bytes, index: int, size: int, path: Sequence[bytes
         if sn == 0:
             raise ValueError("inclusion path too long")
         if fn & 1 or fn == sn:
-            r = node_hash(p, r)
+            r = node_hash(p, r, hash)
             if not fn & 1:
                 while fn != 0 and not fn & 1:
                     fn >>= 1
                     sn >>= 1
         else:
-            r = node_hash(r, p)
+            r = node_hash(r, p, hash)
         fn >>= 1
         sn >>= 1
     if sn != 0:

@@ -40,9 +40,12 @@ class Config:
     stand_in_sources: bool = False
     # An Esplora-style block explorer for the public random value; empty means blockstream.info.
     pulse_url: str | None = None
-    # How often the connector's own process runs the archive's later pass and signs a ledger head.
+    # How often the connector's own process runs the archive's later pass, signs a ledger head, and
+    # extends the archive's stored chain of Bitcoin block headers (a few thousand headers a round; the
+    # one-time fetch is `archive-service headers fetch`).
     pass_interval_seconds: int = 300
     anchor_interval_seconds: int = 3600
+    headers_interval_seconds: int = 600
     host: str = "127.0.0.1"
     port: int = 8900
     # Name of the metadata block that holds the certificate fields.

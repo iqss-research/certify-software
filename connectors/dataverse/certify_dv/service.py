@@ -80,6 +80,16 @@ TOKEN_FORGOTTEN = ("the service used your Dataverse API token once, to create or
                    "Permissions page, and you may remove it there once the version is published")
 TOKEN_KEPT = ("this service has no Dataverse account of its own, so it keeps your API token until the certificate is sealed "
               "and the version published: recreate your token after publishing (your name, API Token, Recreate Token)")
+# What the operator reads in the log when the archive reissued a receipt for cause, by the cause (records.REISSUE_FOR_*).
+REISSUE_NOTES = {
+    records.REISSUE_FOR_WINDOW: ("the receipt's public time mark confirmed outside the protocol's window; the archive reissued the receipt, "
+                                 "and the author was told to run again under the new seed"),
+    records.REISSUE_FOR_DEADLINE: ("the archive started over: twelve hours after the receipt was issued no Bitcoin block had recorded its hash, "
+                                   "and this archive has no wallet to pay for a transaction of its own, so the receipt was reissued; the author "
+                                   "was told to run again under the new seed, and that nothing on their side caused it"),
+}
+
+
 class CertifyDV:
     def __init__(self, config: Config, *, archive: Archive | None = None, mailer: Mailer | None = None) -> None:
         self.config = config
@@ -112,6 +122,7 @@ class CertifyDV:
         self._timers = [
             Repeating("later pass", config.pass_interval_seconds, self.run_pass, self._timer_failed),
             Repeating("anchor", config.anchor_interval_seconds, self.archive.anchor, self._timer_failed),
+            Repeating("header chain", config.headers_interval_seconds, self.archive.update_headers, self._timer_failed),
         ]
         if config.snapshot_dataset_pid:
             self._timers.append(Repeating("snapshot deposit", config.snapshot_interval_seconds, self.deposit_snapshot, self._timer_failed))
@@ -737,13 +748,23 @@ class CertifyDV:
         summary = self.archive.run_pass()
         for name in summary.unreadable_proofs:
             self.store.log("proof_unreadable", proof=name)
-        for dead_hash, new_hash in summary.reissued:
-            self._receipt_reissued(dead_hash, new_hash)
-        for receipt_hash in summary.overdue:
-            self.store.log("attestation_overdue", receipt_hash=receipt_hash,
-                           note="twelve hours with no Bitcoin attestation and no attestor configured; the operator's own transaction is due")
+        for dead_hash, new_hash, cause in summary.reissued:
+            self._receipt_reissued(dead_hash, new_hash, cause)
         for receipt_hash in summary.attested:
             self.store.log("attestation_requested", receipt_hash=receipt_hash)
+        for receipt_hash, previous, replacement in summary.attestations_replaced:
+            self.store.log("attestation_replaced", receipt_hash=receipt_hash, previous=previous, replacement=replacement,
+                           note="the archive's own transaction lagged and was replaced by one with a higher fee")
+        for receipt_hash in summary.attestations_confirmed:
+            self.store.log("attestation_confirmed", receipt_hash=receipt_hash, note="the archive's own transaction is in a block; its proof is grafted")
+        for problem in summary.attestation_problems:
+            self.store.log("attestation_problem", note=problem)
+        for position in summary.renewed:
+            self.store.log("renewal_made", position=position, note="the stored evidence was hashed under the successor function and the statement signed")
+        for position in summary.renewals_confirmed:
+            self.store.log("renewal_confirmed", position=position)
+        for problem in summary.renewal_problems:
+            self.store.log("renewal_problem", note=problem)
         for certificate_hash in [*summary.sealed, *summary.confirmed, *summary.failed]:
             deposit = self.store.deposit_for_certificate(certificate_hash)
             if deposit is not None:
@@ -758,21 +779,30 @@ class CertifyDV:
                        still_pending=len(summary.still_pending), unreadable_proofs=len(summary.unreadable_proofs))
         return summary
 
-    def _receipt_reissued(self, dead_hash: str, new_hash: str) -> None:
+    def _receipt_reissued(self, dead_hash: str, new_hash: str, cause: str) -> None:
         """The archive reissued a receipt for cause (paper S3.1): the dataset's record follows the
-        replacement, and the author is told to deposit again, which returns it, and to run again."""
+        replacement, and the author is told to deposit again, which returns it, and to run again.
+        The cause is the window (the proof confirmed too late) or the deadline, at which an archive
+        with no wallet starts over (11 December 2026); the operator reads either in the log, and the
+        deadline case on /health and in an email to the software contact too."""
         known = self.store.deposit(dead_hash)
         if known is None:
             return
-        self.store.update_deposit(dead_hash, state="reissued", reissued_to=new_hash)
+        self.store.update_deposit(dead_hash, state="reissued", reissued_to=new_hash, reissue_cause=cause)
         replacement = self.archive.deposits.get(new_hash) or {}
         later = max(int(time.time()), (known.get("deposited_unix") or 0) + 1)          # after the dead one, however fast this was
         self.store.save_deposit(new_hash, {**known, "receipt_hash": new_hash, "receipt_line": replacement.get("ledger_position"),
                                            "deposited_unix": later, "certificate_hash": None, "state": None,
-                                           "metadata_written": False, "reissued_from": dead_hash})
+                                           "metadata_written": False, "reissued_from": dead_hash, "reissue_cause": cause})
+        archive_cause = (self.archive.deposits.get(dead_hash) or {}).get("superseded_cause")
         self.store.log("receipt_reissued", dataset_pid=known["dataset_pid"], dead_receipt_hash=dead_hash, receipt_hash=new_hash,
-                       cause=(self.archive.deposits.get(dead_hash) or {}).get("superseded_cause"))
-        self.notices.reissued(known, new_hash)
+                       cause=cause, note=REISSUE_NOTES[cause] if cause in REISSUE_NOTES else archive_cause, archive_cause=archive_cause)
+        if cause == records.REISSUE_FOR_DEADLINE:
+            self.store.log("archive_started_over", dataset_pid=known["dataset_pid"], dead_receipt_hash=dead_hash, receipt_hash=new_hash,
+                           note=REISSUE_NOTES[cause])
+        self.notices.reissued(known, new_hash, cause)
+        if cause == records.REISSUE_FOR_DEADLINE:
+            self.notices.started_over(known, dead_hash, new_hash)
 
     def bundle_for_version(self, pid: str, version: str) -> bytes | None:
         """The certificate bundle by the dataset's identifier and version (paper S8, the interface's
@@ -809,12 +839,18 @@ class CertifyDV:
         return {"dataset_pid": pid, "filename": name, "version_kind": kind}
 
     def pass_health(self) -> dict[str, Any]:
-        """When the later pass last completed and last failed; the error only while it is failing."""
+        """When the later pass last completed and last failed, the error only while it is failing,
+        and the last time the archive started over at the attestation deadline (the operator's
+        view of it, beside the log's archive_started_over events)."""
         completed, failed = self.store.latest("pass_completed"), self.store.latest("timer_failed")
         failing = failed is not None and (completed is None or failed["unix"] > completed["unix"])
+        started_over = self.store.latest("archive_started_over")
         return {"last_completed_unix": completed["unix"] if completed else None,
                 "last_failed_unix": failed["unix"] if failed else None,
-                "last_error": failed.get("error") if failing else None}
+                "last_error": failed.get("error") if failing else None,
+                "last_started_over": {"unix": started_over["unix"], "dataset_pid": started_over.get("dataset_pid"),
+                                      "dead_receipt_hash": started_over.get("dead_receipt_hash"), "receipt_hash": started_over.get("receipt_hash"),
+                                      "note": started_over.get("note")} if started_over else None}
 
     def gate(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Dataverse is about to publish a version and asks. Answer 'received' now; the verdict
@@ -898,6 +934,7 @@ class CertifyDV:
                 "bundle_url": self.bundle_url(d["certificate_hash"]) if d.get("certificate_hash") and state in LIVE_STATES else None,
                 "files_url": self.files_url(d["receipt_hash"]) if state in LIVE_STATES and not d.get("restricted") else None,
                 "publication_line": d.get("publication_line"), "published_version": d.get("published_version"),
+                "reissued_from": d.get("reissued_from"), "reissued_to": d.get("reissued_to"), "reissue_cause": d.get("reissue_cause"),
                 "restricted": d.get("restricted", False), "held": d.get("held", []), "evidence_file_id": d.get("evidence_file_id"),
                 "held_salt_file_id": d.get("held_salt_file_id"), "files_shown": len(d.get("loose_files") or []),
             })
@@ -940,6 +977,10 @@ class CertifyDV:
                 # What one request may carry, and the dataset size that admits (limits.py); the archive's three ceilings beside it (rulebook.ceilings).
                 "limits": {"max_request_bytes": self.config.max_request_bytes, "package_megabytes": package_megabytes(self.config.max_request_bytes)},
                 "ceilings": self.archive.config.ceilings.to_mapping(),
+                # The archive's stored chain of Bitcoin block headers: its tip, served whole at /headers (archive_service.headers).
+                "headers": self.archive.headers.status(),
+                # The renewals under a successor hash function: the function, the interval, the latest (archive_service.renewal).
+                "renewal": self.archive.renewal_status(),
                 "later_pass": self.pass_health()}
 
     def public_read(self, parts: list[str], query: Mapping[str, list[str]]) -> Read | None:

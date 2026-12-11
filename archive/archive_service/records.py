@@ -22,8 +22,15 @@ PROOF_PENDING = "pending"
 PROOF_CONFIRMED = "confirmed"
 
 ATTESTATION_NONE = "none"            # no transaction of the archive's own yet (paper S3.1, the attestation deadline)
-ATTESTATION_REQUESTED = "requested"  # the archive's attestor was asked at the deadline; the reference is the transaction's
-ATTESTATION_OVERDUE = "overdue"      # the deadline passed and this archive has no attestor to ask; the operator is told
+ATTESTATION_REQUESTED = "requested"  # the archive's own transaction is out, unconfirmed; the reference is its id, and it is watched
+ATTESTATION_REPLACED = "replaced"    # the transaction lagged and was replaced by one with a higher fee; the earlier ids are kept, all watched
+ATTESTATION_CONFIRMED = "confirmed"  # one of them is in a block; its proof is grafted into the receipt's
+ATTESTATION_WATCHED = (ATTESTATION_REQUESTED, ATTESTATION_REPLACED)
+# An archive with no attestor does not wait at the deadline: it starts over (REISSUE_FOR_DEADLINE below);
+# the state "overdue" of 6 October to 10 December 2026 is gone with it.
+
+REISSUE_FOR_WINDOW = "window"        # why a receipt was reissued for cause: its proof confirmed outside the coherence window
+REISSUE_FOR_DEADLINE = "deadline"    # ... or the attestation deadline passed with no block and no wallet to pay: the archive started over
 
 
 def deposit_record(*, receipt: dict[str, Any], receipt_hash: str, statement_hash: str, deposit_id: str, predecessor: str | None,
@@ -64,6 +71,30 @@ def submission_record(*, certificate_hash: str, receipt_hash: str, submitter: st
 
 def mark_proof(record: dict[str, Any], status: str, height: int | None = None, confirmed_time: int | None = None) -> None:
     record["proof"] = {"status": status, "height": height, "confirmed_time": confirmed_time}
+
+
+def attestation_requested(record: dict[str, Any], reference: str, now: int) -> None:
+    """The archive's own transaction is out: watched from now, replaced if it lags."""
+    record["attestation"] = {"status": ATTESTATION_REQUESTED, "reference": reference, "unix": now, "earlier": []}
+
+
+def attestation_replaced(record: dict[str, Any], reference: str, now: int) -> None:
+    """A replacement with a higher fee is out; the earlier ids stay, since either may be the one a block takes."""
+    before = record["attestation"]
+    record["attestation"] = {"status": ATTESTATION_REPLACED, "reference": reference, "unix": now,
+                             "earlier": [*before.get("earlier", []), before["reference"]]}
+
+
+def attestation_confirmed(record: dict[str, Any], reference: str, height: int, block_time: int, now: int) -> None:
+    before = record["attestation"]
+    record["attestation"] = {"status": ATTESTATION_CONFIRMED, "reference": reference, "unix": now, "height": height, "block_time": block_time,
+                             "earlier": [r for r in [*before.get("earlier", []), before["reference"]] if r != reference]}
+
+
+def attestation_references(record: dict[str, Any]) -> list[str]:
+    """Every transaction id the record's attestation names, the current one first."""
+    attestation = record.get("attestation") or {}
+    return [r for r in [attestation.get("reference"), *attestation.get("earlier", [])] if r]
 
 
 def proof_confirmed(record: dict[str, Any]) -> bool:

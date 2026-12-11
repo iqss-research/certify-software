@@ -9,6 +9,12 @@
     snapshot <state> [--out FILE]           write the ledger snapshot
     rotate <state> --root-key <folder> [--build VERSION HASH ...]
     recognize <state> --root-key <folder> --build VERSION HASH [--build ...]
+    headers fetch <state> [--limit N] [--explorer URL]   extend the stored chain of Bitcoin block headers (resumable)
+    headers status <state>                where the stored chain stands
+    wallet enable <state> --network signet|mainnet [--explorer URL] [--fee-target-blocks N] [--bump-after SECONDS] [--fee-ceiling RATE]
+                                          turn the archive's own Bitcoin attestation on and make its wallet
+    wallet address <state>                the address to fund
+    wallet balance <state>                what the wallet holds, the fee now, what one attestation needs
 
 The state folder must lie outside the repository or under a folder named `state`. `--stand-in`
 configures an archive that touches no live source (a fixed pulse, proofs that stay pending),
@@ -30,9 +36,11 @@ from .timers import Repeating
 from rulebook.hashing import sha256_hex
 from rulebook.signatures import ArchiveKey, mldsa_public_key_hex, public_key_hex
 
+from .headers import ExplorerUnavailable
 from .keylog import recognized_build, recognized_custodian
 from .keys import KeyStorageError, generate_root_key, load_root_private, save_root_key
 from .service import Archive, ArchiveError, stand_in_configs
+from rulebook.constants import SUCCESSOR_HASHES
 
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -65,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8910)
     serve.add_argument("--pass-interval", type=int, default=300, metavar="SECONDS", help="how often the later pass runs (0: never)")
     serve.add_argument("--anchor-interval", type=int, default=3600, metavar="SECONDS", help="how often a ledger head is signed (0: never)")
+    serve.add_argument("--headers-interval", type=int, default=600, metavar="SECONDS",
+                       help="how often the stored block-header chain is extended from the explorer, a few thousand headers a round (0: never)")
     serve.add_argument("--verbose", action="store_true")
 
     operator = commands.add_parser("operator-secret", help="set the operator's secret for the interface's operator actions, printed once")
@@ -106,6 +116,35 @@ def build_parser() -> argparse.ArgumentParser:
     ceilings.add_argument("--size-bytes", type=int, help="the closed copy's size ceiling, in bytes")
     ceilings.add_argument("--entries", type=int, help="the closed copy's entry ceiling (each packed folder counts once)")
     ceilings.add_argument("--blob-bytes", type=int, help="the largest written file kept in full as a blob, in bytes")
+    headers = commands.add_parser("headers", help="the stored chain of Bitcoin block headers: fetch it from the explorer, or show where it stands")
+    headers_commands = headers.add_subparsers(dest="headers_command", required=True)
+    fetching = headers_commands.add_parser("fetch", help="extend the stored chain towards the explorer's tip; resumable, ten headers a request, "
+                                                       "about a hundred thousand requests for the whole chain")
+    fetching.add_argument("state", type=Path)
+    fetching.add_argument("--limit", type=int, metavar="N", help="add at most N headers in this run (the default is to catch up)")
+    fetching.add_argument("--explorer", metavar="URL", help="an Esplora-style explorer to fetch from instead of the archive's own "
+                                                           "(for the one-time fetch, when the archive's throttles); the headers are checked the same")
+    headers_commands.add_parser("status", help="the stored chain's tip").add_argument("state", type=Path)
+    renew = commands.add_parser("renew", help="renew now under the successor hash function: hash every stored object, sign the renewal "
+                                              "statement, append it to the ledger and timestamp it (stop the service first)")
+    renew.add_argument("state", type=Path)
+    renew.add_argument("--hash", choices=SUCCESSOR_HASHES, help="the successor function for this renewal (the archive's setting otherwise)")
+    schedule = commands.add_parser("renewal-schedule", help="show or set how often the archive renews on its own, and under which function")
+    schedule.add_argument("state", type=Path)
+    schedule.add_argument("--every", type=int, metavar="DAYS", help="renew this many days after the last renewal (0: by hand only)")
+    schedule.add_argument("--hash", choices=SUCCESSOR_HASHES, help="the successor function (sha3-256 unless set)")
+    wallet = commands.add_parser("wallet", help="the archive's own Bitcoin wallet, for its transaction at the attestation deadline")
+    wallet_commands = wallet.add_subparsers(dest="wallet_command", required=True)
+    enabling = wallet_commands.add_parser("enable", help="turn the Bitcoin attestor on: name the network and the explorer, make the wallet's "
+                                                        "key under keys/, print the address to fund (restart the service afterwards)")
+    enabling.add_argument("state", type=Path)
+    enabling.add_argument("--network", required=True, choices=("signet", "mainnet"), help="signet (test coins, for trials) or mainnet (real bitcoin)")
+    enabling.add_argument("--explorer", metavar="URL", help="an Esplora-style explorer for that network (the default is the usual public one)")
+    enabling.add_argument("--fee-target-blocks", type=int, metavar="N", help="ask the fee estimate for confirmation within N blocks (default 6)")
+    enabling.add_argument("--bump-after", type=int, metavar="SECONDS", help="replace a transaction unconfirmed this long at a higher fee (default 7200)")
+    enabling.add_argument("--fee-ceiling", type=float, metavar="RATE", help="the most to pay, in satoshis per virtual byte (default 100)")
+    for name, help_text in (("address", "the wallet's address, to fund"), ("balance", "what the wallet holds, the fee now and what one attestation needs")):
+        wallet_commands.add_parser(name, help=help_text).add_argument("state", type=Path)
     return parser
 
 
@@ -142,7 +181,8 @@ def _run(args: argparse.Namespace) -> int:
         hold = archive.hold_as_service()
         server = ArchiveHTTPServer(archive, args.host, args.port, verbose=args.verbose)
         timers = [Repeating("later pass", args.pass_interval, archive.run_pass, _timer_failed),
-                  Repeating("anchor", args.anchor_interval, archive.anchor, _timer_failed)]
+                  Repeating("anchor", args.anchor_interval, archive.anchor, _timer_failed),
+                  Repeating("header chain", args.headers_interval, archive.update_headers, _timer_failed)]
         for timer in timers:
             timer.start()
         print(f"Archive '{archive.name}' answering at {server.url}; later pass every {args.pass_interval} s, a head every {args.anchor_interval} s")
@@ -182,6 +222,28 @@ def _run(args: argparse.Namespace) -> int:
             ceilings = archive.config.ceilings
             print(f"Ceilings in force: a closed copy of at most {ceilings.size_bytes} bytes and {ceilings.entries} entries; "
                   f"a written file kept in full up to {ceilings.blob_bytes} bytes.")
+    elif args.command == "headers":
+        _headers(archive, args)
+    elif args.command == "renew":
+        record = archive.renew(args.hash)
+        print(f"Renewal at ledger line {record['position']} under {record['hash']}: {record['size']} objects, root {record['root'][:16]}…; "
+              f"timestamp {record['proof']['status']}.")
+        for problem in record["problems"]:
+            print(f"  left out: {problem}")
+    elif args.command == "renewal-schedule":
+        if args.every is not None or args.hash is not None:
+            settings = archive.set_renewal(hash_name=args.hash, interval_seconds=None if args.every is None else args.every * 86_400)
+            print(f"Renewal settings (restart the service): under {settings['hash']}, "
+                  + ("by hand only." if settings["interval_seconds"] == 0 else f"every {settings['interval_seconds'] // 86_400} day(s)."))
+        else:
+            status = archive.renewal_status()
+            latest = status["latest"]
+            print(f"Renewal settings: under {status['hash']}, "
+                  + ("by hand only; " if status["interval_seconds"] == 0 else f"every {status['interval_seconds'] // 86_400} day(s); ")
+                  + f"{status['count']} renewal(s) so far"
+                  + ("." if latest is None else f", the latest at ledger line {latest['position']} ({latest['size']} objects, timestamp {latest['proof']['status']})."))
+    elif args.command == "wallet":
+        _wallet(archive, args)
     elif args.command == "recognize":
         archive.recognize_builds(load_root_private(args.root_key), _builds(args))
         print(f"{len(args.build)} build(s) recognized.")
@@ -196,6 +258,46 @@ def _run(args: argparse.Namespace) -> int:
                                                            mldsa_public_key=mldsa_public_key_hex(key.mldsa_public))])
         print(f"custodian {args.name!r} recognized (key id {sha256_hex(bytes.fromhex(public_key))[:8]}…, with both of its keys).")
     return EXIT_OK
+
+
+def _headers(archive: Archive, args: argparse.Namespace) -> None:
+    status = archive.headers.status()
+    if args.headers_command == "fetch":
+        if archive.explorer_url is None and args.explorer is None:
+            raise ArchiveError("this archive reads no block explorer (stand-in sources), so there is no chain to fetch; --explorer URL names one")
+        started = time.time()
+        summary = archive.update_headers(limit=args.limit, log=lambda line: print(f"[{time.time() - started:7.0f} s] {line}"),
+                                         explorer_url=args.explorer)
+        print(f"{summary.added} header(s) added in {time.time() - started:.0f} s with {summary.requests} request(s); the stored chain "
+              f"ends at height {summary.tip_height} (the explorer's tip is {summary.explorer_tip}).")
+        if summary.stopped:
+            print(f"Stopped early: {summary.stopped}. Run the command again to continue.")
+    else:
+        if status["tip_height"] is None:
+            print("No block headers stored yet (archive-service headers fetch).")
+        else:
+            print(f"The stored chain ends at height {status['tip_height']} (hash {status['tip_hash']}), last extended at {status['updated_unix']}.")
+
+
+def _wallet(archive: Archive, args: argparse.Namespace) -> None:
+    if args.wallet_command == "enable":
+        address = archive.enable_wallet(args.network, args.explorer, fee_target_blocks=args.fee_target_blocks,
+                                        bump_after_seconds=args.bump_after, fee_ceiling=args.fee_ceiling)
+        settings = archive.config.attestor
+        print(f"The Bitcoin attestor is on for {settings['network']} through {settings['explorer_url']} (restart the service). Fund the "
+              f"wallet's address: {address}")
+        return
+    attestor = archive.bitcoin_attestor()
+    if args.wallet_command == "address":
+        print(f"{attestor.wallet.address} ({attestor.network})")
+    else:
+        try:
+            balance = attestor.balance()
+        except ExplorerUnavailable as exc:
+            raise ArchiveError(f"the explorer could not be read: {exc}") from exc
+        print(f"The wallet at {balance.address} ({attestor.network}) holds {balance.confirmed_sats} satoshis confirmed and "
+              f"{balance.unconfirmed_sats} waiting for confirmation. The fee now is {balance.fee_rate:.1f} sat/vB; one attestation needs "
+              f"about {balance.needed_sats} satoshis.")
 
 
 def _init(args: argparse.Namespace) -> int:
